@@ -77,11 +77,16 @@ class WordProsodyRepositoryTest {
     @Test
     fun `table is capped by dropping the oldest rows`() = runBlocking {
         val cap = KeyboardRepository.WORD_PROSODY_CAP
-        for (i in 0..cap) repo.recordWordProsody("w$i", features(100.0), now = i.toLong())
+        repo.recordWordProsody("w0", features(50.0), now = 0)
+        for (i in 1..cap) repo.recordWordProsody("w$i", features(200.0), now = i.toLong())
         assertEquals(cap, db.wordProsodyDao().count())
         assertNull(repo.getWordProsody("w0"))
         assertNotNull(repo.getWordProsody("w$cap"))
-        assertEquals(cap + 1, repo.getProsodyProfile()!!.wordCount)
+        val profile = repo.getProsodyProfile()!!
+        // Rebuilt from the remaining rows: the evicted 50 ms word is gone from the aggregate.
+        assertEquals(cap, profile.wordCount)
+        assertEquals(200.0, profile.ikiMeanMs, 1e-9)
+        assertEquals(0, ProsodyExtractor.decodeHistogram(profile.ikiHistogram)[ProsodyExtractor.ikiBin(50.0)])
     }
 
     @Test
@@ -116,15 +121,23 @@ class WordProsodyRepositoryTest {
     }
 
     @Test
-    fun `time-based expiry drops stale rows and keeps recent ones`() = runBlocking {
+    fun `time-based expiry drops stale rows and rebuilds the baseline from what remains`() = runBlocking {
         val now = 1_700_000_000_000L
         val day = 86_400_000L
         repo.recordWordProsody("hello", features(100.0), now = now - 40 * day)
-        repo.recordWordProsody("world", features(120.0), now = now - 2 * day)
+        repo.recordWordProsody("world", features(180.0), now = now - 2 * day)
+        val before = repo.getProsodyProfile()!!
+        assertEquals(2, before.wordCount)
+        assertEquals(140.0, before.ikiMeanMs, 1e-9)
         assertEquals(1, repo.pruneProsodyOlderThan(now - 30 * day))
         assertNull(repo.getWordProsody("hello"))
         assertNotNull(repo.getWordProsody("world"))
-        assertNotNull(repo.getProsodyProfile())
+        val profile = repo.getProsodyProfile()!!
+        assertEquals(1, profile.wordCount)
+        assertEquals(180.0, profile.ikiMeanMs, 1e-9)
+        // The expired 100 ms sample is not in the rebuilt histogram.
+        assertEquals(0, ProsodyExtractor.decodeHistogram(profile.ikiHistogram)[ProsodyExtractor.ikiBin(100.0)])
+        assertEquals(1, ProsodyExtractor.decodeHistogram(profile.ikiHistogram)[ProsodyExtractor.ikiBin(180.0)])
     }
 
     @Test

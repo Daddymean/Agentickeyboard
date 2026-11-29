@@ -241,6 +241,61 @@ data class ProsodyProfile(
                 updatedAt = now,
             )
         }
+
+        /**
+         * Rebuilds the baseline from the per-word rows that still exist, so a prune
+         * or cap eviction cannot leave expired samples in the aggregate. Histograms
+         * are approximated by placing each word's [WordProsody.sampleCount] into the
+         * bin of its stored mean (interval-level bins are not kept on the row).
+         * Returns null when nothing remains.
+         */
+        fun rebuild(rows: List<WordProsody>, now: Long): ProsodyProfile? {
+            if (rows.isEmpty()) return null
+            var ikiMean = 0.0; var ikiM2 = 0.0; var ikiN = 0L
+            var pauseMean = 0.0; var pauseM2 = 0.0; var pauseN = 0L
+            val iki = IntArray(ProsodyExtractor.BINS)
+            val pauses = IntArray(ProsodyExtractor.BINS)
+            var burst = 0.0; var hesitate = 0.0; var backspaces = 0.0
+            var samples = 0L
+            for (row in rows) {
+                val n = row.sampleCount.toLong().coerceAtLeast(0)
+                if (n > 0) {
+                    val combined = ProsodyExtractor.combineWelford(
+                        ikiMean, ikiM2, ikiN, row.ikiMeanMs, row.ikiM2.coerceAtLeast(0.0), n,
+                    )
+                    ikiMean = combined.first; ikiM2 = combined.second; ikiN = combined.third
+                    val add = n.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                    ProsodyExtractor.addSaturating(iki, ProsodyExtractor.ikiBin(row.ikiMeanMs), add)
+                    burst += row.burstShareEma * n
+                    hesitate += row.hesitateShareEma * n
+                    backspaces += row.backspacesPerWordEma * n
+                    samples += n
+                }
+                if (row.pauseBeforeEmaMs >= 0 && n > 0) {
+                    val combined = ProsodyExtractor.combineWelford(
+                        pauseMean, pauseM2, pauseN, row.pauseBeforeEmaMs, 0.0, n,
+                    )
+                    pauseMean = combined.first; pauseM2 = combined.second; pauseN = combined.third
+                    val add = n.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                    ProsodyExtractor.addSaturating(pauses, ProsodyExtractor.pauseBin(row.pauseBeforeEmaMs), add)
+                }
+            }
+            if (samples <= 0) return null
+            return ProsodyProfile(
+                id = 0,
+                wordCount = samples.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                ikiHistogram = ProsodyExtractor.encodeHistogram(iki),
+                pauseHistogram = ProsodyExtractor.encodeHistogram(pauses),
+                ikiMeanMs = ikiMean,
+                ikiM2 = ikiM2,
+                pauseMeanMs = pauseMean,
+                pauseM2 = pauseM2,
+                burstShare = burst / samples,
+                hesitateShare = hesitate / samples,
+                backspacesPerWord = backspaces / samples,
+                updatedAt = now,
+            )
+        }
     }
 }
 
@@ -527,6 +582,9 @@ interface WordProsodyDao {
 
     @Query("SELECT * FROM word_prosody ORDER BY sampleCount DESC, word ASC LIMIT :limit")
     suspend fun top(limit: Int): List<WordProsody>
+
+    @Query("SELECT * FROM word_prosody")
+    suspend fun getAll(): List<WordProsody>
 
     @Query("SELECT COUNT(*) FROM word_prosody")
     suspend fun count(): Int
@@ -1071,6 +1129,18 @@ internal fun shouldAttemptFallbackRetry(
     return true
 }
 
+/**
+ * Rebuilds [prosody_profile] from the `word_prosody` rows that still exist, or
+ * clears it when none remain. Call inside a transaction after a prune, cap
+ * eviction, or per-word delete so expired samples cannot linger in the baseline.
+ */
+internal suspend fun refreshProsodyBaseline(db: AppDatabase, now: Long = System.currentTimeMillis()) {
+    val remaining = db.wordProsodyDao().getAll()
+    val rebuilt = ProsodyProfile.rebuild(remaining, now)
+    if (rebuilt == null) db.prosodyProfileDao().clearAll()
+    else db.prosodyProfileDao().upsert(rebuilt)
+}
+
 class KeyboardRepository(private val database: () -> AppDatabase) {
     constructor(db: AppDatabase) : this({ db })
 
@@ -1315,9 +1385,12 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
             val words = d.wordProsodyDao()
             words.upsert(WordProsody.merge(words.get(word), word, features, now))
             val over = words.count() - WORD_PROSODY_CAP
-            if (over > 0) words.deleteOldest(over)
-            val profiles = d.prosodyProfileDao()
-            profiles.upsert(ProsodyProfile.merge(profiles.get(), features, now))
+            val evicted = if (over > 0) words.deleteOldest(over) else 0
+            if (evicted > 0) {
+                refreshProsodyBaseline(d, now)
+            } else {
+                d.prosodyProfileDao().upsert(ProsodyProfile.merge(d.prosodyProfileDao().get(), features, now))
+            }
         }
     }
 
@@ -1325,29 +1398,37 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
 
     suspend fun getWordProsody(word: String): WordProsody? = db.wordProsodyDao().get(word)
 
-    /** Forgets all typing rhythm: every per-word row and the baseline. */
+    /** Forgets all typing rhythm: every per-word row and the baseline, with secure_delete. */
     suspend fun clearProsody() {
         val d = db
         d.withTransaction {
+            d.openHelper.writableDatabase.query("PRAGMA secure_delete = ON").use { it.moveToFirst() }
             d.wordProsodyDao().clearAll()
             d.prosodyProfileDao().clearAll()
+        }
+        runCatching {
+            d.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
         }
     }
 
     suspend fun deleteProsodyForWord(word: String) {
-        db.wordProsodyDao().delete(word)
+        val d = db
+        d.withTransaction {
+            d.wordProsodyDao().delete(word)
+            refreshProsodyBaseline(d)
+        }
     }
 
     /**
-     * Drops per-word rhythm last updated before [cutoff]. If none remain, the
-     * baseline profile is cleared too. The 2,000-row cap still applies on write.
-     * Returns how many per-word rows were removed.
+     * Drops per-word rhythm last updated before [cutoff] and rebuilds the baseline
+     * from the rows that remain (or clears it when none do), so expired samples
+     * do not linger in the aggregate. Returns how many per-word rows were removed.
      */
     suspend fun pruneProsodyOlderThan(cutoff: Long): Int {
         val d = db
         return d.withTransaction {
             val n = d.wordProsodyDao().deleteOlderThan(cutoff)
-            if (d.wordProsodyDao().count() == 0) d.prosodyProfileDao().clearAll()
+            if (n > 0) refreshProsodyBaseline(d)
             n
         }
     }

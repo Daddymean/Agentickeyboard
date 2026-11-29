@@ -221,6 +221,21 @@ class KeystrokeProsodyPrivacyTest {
     }
 
     @Test
+    fun `turning capture off deletes stored rhythm`() {
+        typeAndCommit("xylophone")
+        settle()
+        assertEquals(1, rows())
+        assertNotNull(runBlocking { db.prosodyProfileDao().get() })
+        vm.setProsodyCaptureEnabled(false)
+        settle()
+        assertFalse(vm.isProsodyCaptureEnabled.value)
+        assertEquals(0, rows())
+        assertNull(runBlocking { db.prosodyProfileDao().get() })
+        // Vocabulary is not consent for rhythm and stays.
+        assertNotNull(runBlocking { KeyboardRepository(db).getWord("xylophone") })
+    }
+
+    @Test
     fun `clearing learned vocabulary also clears rhythm`() {
         typeAndCommit("xylophone")
         settle()

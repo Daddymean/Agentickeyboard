@@ -767,11 +767,14 @@ class KeyboardViewModel(
         if (paused) clearProsodyTrail()
     }
 
-    /** LAB-015: "Learn typing rhythm". Turning it off drops the in-memory trail. */
+    /** LAB-015: "Learn typing rhythm". Turning it off erases stored rhythm and the in-memory trail. */
     fun setProsodyCaptureEnabled(enabled: Boolean) {
         _isProsodyCaptureEnabled.value = enabled
         settings?.isProsodyCaptureEnabled = enabled
-        if (!enabled) clearProsodyTrail()
+        if (!enabled) {
+            clearProsodyTrail()
+            viewModelScope.launch { repository.clearProsody() }
+        }
     }
 
     fun setHapticsEnabled(enabled: Boolean) {

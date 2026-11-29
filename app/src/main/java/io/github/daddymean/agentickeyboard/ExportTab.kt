@@ -261,7 +261,7 @@ private fun KeyboardSettingsCard(viewModel: KeyboardViewModel) {
             )
             SettingSwitchRow(
                 title = "Learn typing rhythm",
-                description = "Remember how quickly you type, and how often you pause or backspace, for each learned word. Timing only; deleted letters are never stored. Off in password, incognito, and other sensitive fields, and while learning is paused.",
+                description = "Remember how quickly you type, and how often you pause or backspace, for each learned word. Timing only; deleted letters are never stored. Off in password, incognito, and other sensitive fields, and while learning is paused. Turning this off deletes all stored typing rhythm.",
                 checked = isProsodyCapture,
                 onCheckedChange = { viewModel.setProsodyCaptureEnabled(it) }
             )

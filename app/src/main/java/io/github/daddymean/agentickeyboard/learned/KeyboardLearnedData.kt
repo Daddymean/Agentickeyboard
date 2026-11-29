@@ -3,6 +3,7 @@ package io.github.daddymean.agentickeyboard.learned
 import android.content.SharedPreferences
 import androidx.room.withTransaction
 import io.github.daddymean.agentickeyboard.db.AppDatabase
+import io.github.daddymean.agentickeyboard.db.refreshProsodyBaseline
 import io.github.daddymean.agentickeyboard.util.ClipboardCutoff
 import io.github.daddymean.agentickeyboard.util.KeyboardSettings
 import io.github.daddymean.agentickeyboard.util.LearnedRuleCleanup
@@ -123,11 +124,13 @@ class KeyboardLearnedData(
     suspend fun deleteCounted(entry: KeyboardEntry): Map<KeyboardStore, Int> {
         val counts = when (entry.store) {
             KeyboardStore.WORDS -> secureTx {
-                mapOf(
+                val gone = mapOf(
                     KeyboardStore.WORDS to db.userVocabularyDao().deleteWord(entry.key),
                     KeyboardStore.WORD_PAIRS to db.wordBigramDao().deleteWithWord(entry.key),
                     KeyboardStore.TYPING_RHYTHM to db.wordProsodyDao().delete(entry.key),
                 )
+                if ((gone[KeyboardStore.TYPING_RHYTHM] ?: 0) > 0) refreshProsodyBaseline(db)
+                gone
             }
             else -> mapOf(entry.store to deleteOne(entry))
         }
@@ -175,7 +178,8 @@ class KeyboardLearnedData(
             if (kept == TouchCalibration.normalize(now)) 0 else { settings.touchCalibration = kept; 1 }
         }
         KeyboardStore.TYPING_RHYTHM -> secureTx {
-            if (entry.key == RHYTHM_SUMMARY_KEY) clearRhythm() else db.wordProsodyDao().delete(entry.key)
+            if (entry.key == RHYTHM_SUMMARY_KEY) clearRhythm()
+            else db.wordProsodyDao().delete(entry.key).also { if (it > 0) refreshProsodyBaseline(db) }
         }
     }
 

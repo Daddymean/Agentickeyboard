@@ -69,6 +69,20 @@ object ProsodyExtractor {
         return newMean to (m2 + delta * (x - newMean))
     }
 
+    /** Combines two Welford groups. Either side may be empty (n == 0). */
+    fun combineWelford(
+        meanA: Double, m2A: Double, nA: Long,
+        meanB: Double, m2B: Double, nB: Long,
+    ): Triple<Double, Double, Long> {
+        if (nA <= 0) return Triple(meanB, m2B, nB)
+        if (nB <= 0) return Triple(meanA, m2A, nA)
+        val n = nA + nB
+        val delta = meanB - meanA
+        val mean = (nA * meanA + nB * meanB) / n
+        val m2 = m2A + m2B + delta * delta * nA * nB / n
+        return Triple(mean, m2, n)
+    }
+
     const val DEFAULT_BURST_MS = 120.0
     const val DEFAULT_HESITATE_MS = 400.0
     /** Words in the baseline before burst / hesitate thresholds become relative. */

@@ -1,6 +1,9 @@
 package io.github.daddymean.agentickeyboard.util
 
+import io.github.daddymean.agentickeyboard.db.ProsodyProfile
+import io.github.daddymean.agentickeyboard.db.WordProsody
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -48,5 +51,30 @@ class ProsodyHistogramTest {
         val avg = xs.average()
         assertEquals(avg, mean, 1e-9)
         assertEquals(xs.sumOf { (it - avg) * (it - avg) }, m2, 1e-9)
+    }
+
+    @Test
+    fun `combineWelford merges two groups`() {
+        val (mean, m2, n) = ProsodyExtractor.combineWelford(100.0, 0.0, 1, 200.0, 0.0, 1)
+        assertEquals(2L, n)
+        assertEquals(150.0, mean, 1e-9)
+        assertEquals(5000.0, m2, 1e-9)
+    }
+
+    @Test
+    fun `rebuild baseline from remaining rows omits dropped words and is null when empty`() {
+        val kept = WordProsody(
+            word = "world", sampleCount = 1, ikiMeanMs = 180.0, ikiM2 = 0.0,
+            ikiMedianEmaMs = 180.0, pauseBeforeEmaMs = 300.0, burstShareEma = 0.5,
+            hesitateShareEma = 0.0, backspacesPerWordEma = 0.0, lastCorrectionEmaMs = -1.0,
+            updatedAt = 2,
+        )
+        val profile = ProsodyProfile.rebuild(listOf(kept), now = 3)!!
+        assertEquals(1, profile.wordCount)
+        assertEquals(180.0, profile.ikiMeanMs, 1e-9)
+        assertEquals(0, ProsodyExtractor.decodeHistogram(profile.ikiHistogram)[ProsodyExtractor.ikiBin(100.0)])
+        assertEquals(1, ProsodyExtractor.decodeHistogram(profile.ikiHistogram)[ProsodyExtractor.ikiBin(180.0)])
+        assertEquals(3L, profile.updatedAt)
+        assertNull(ProsodyProfile.rebuild(emptyList(), now = 3))
     }
 }
