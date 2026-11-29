@@ -175,6 +175,10 @@ interface WritingLogDao {
     @Query("SELECT * FROM writing_logs ORDER BY timestamp DESC, id DESC LIMIT :limit")
     suspend fun recent(limit: Int): List<WritingLog>
 
+    /** Bounded window for in-memory IME use (persona + VoiceMatch). Export still uses [getAllLogs]. */
+    @Query("SELECT * FROM writing_logs ORDER BY timestamp DESC, id DESC LIMIT :limit")
+    fun getRecentLogs(limit: Int): Flow<List<WritingLog>>
+
     @Query("DELETE FROM writing_logs WHERE id = :id")
     suspend fun deleteById(id: Int): Int
 }
@@ -874,6 +878,8 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
 
     val allShortcuts: Flow<List<ShortcutTemplate>> get() = switching { it.shortcutDao().getAllShortcuts() }
     val allLogs: Flow<List<WritingLog>> get() = switching { it.writingLogDao().getAllLogs() }
+    fun recentLogs(limit: Int): Flow<List<WritingLog>> =
+        switching { it.writingLogDao().getRecentLogs(limit) }
     val allCorrections: Flow<List<LearnedCorrection>> get() = switching { it.learnedCorrectionDao().getAllCorrections() }
     val topVocabulary: Flow<List<UserVocabulary>> get() = switching { it.userVocabularyDao().getTopVocabulary() }
     fun vocabularyWordsWithMinimumCount(minimumCount: Int): Flow<List<String>> =
