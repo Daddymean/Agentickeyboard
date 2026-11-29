@@ -235,6 +235,27 @@ fun SetupTab(viewModel: KeyboardViewModel) {
             )
         }
 
+
+        item {
+            SetupStepCard(
+                stepNumber = "8",
+                title = "Crash and battery",
+                description = "See recent crashes and this app's battery and CPU use. Everything stays on this phone: crash records keep a scrubbed stack and app or Android versions only, never something you typed.",
+                actionLabel = "Open crash and battery",
+                onAction = {
+                    runCatching {
+                        context.startActivity(Intent(context, CrashBatteryActivity::class.java))
+                    }.onFailure {
+                        Toast.makeText(
+                            context,
+                            "Unable to open crash and battery.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            )
+        }
+
         item {
             Spacer(modifier = Modifier.height(16.dp))
         }
