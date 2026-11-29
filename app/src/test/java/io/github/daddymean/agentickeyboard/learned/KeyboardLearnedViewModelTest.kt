@@ -49,9 +49,13 @@ class KeyboardLearnedViewModelTest {
     private fun data() = KeyboardLearnedData(db, settings, context.getSharedPreferences("kld_vm_test", Context.MODE_PRIVATE))
     private fun newVm() = KeyboardViewModel(repo, settings).also { made += it }
 
-    /** Drives the main looper (viewModelScope) and lets Room's executor finish until [done]. */
+    /**
+     * Drives the main looper (viewModelScope) and lets Room's executor finish until [done].
+     * Up to 10 s: Room's invalidation runs on its own executor, and 2 s was not always enough
+     * on a loaded CI runner (PR #240, run 46292612018). A passing wait returns as soon as [done].
+     */
     private fun waitFor(what: String, done: () -> Boolean) {
-        repeat(200) {
+        repeat(1_000) {
             shadowOf(Looper.getMainLooper()).idle()
             if (done()) return
             Thread.sleep(10)
