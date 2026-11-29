@@ -8,12 +8,15 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import io.github.daddymean.agentickeyboard.db.AppDatabase
 import io.github.daddymean.agentickeyboard.db.KeyboardRepository
+import io.github.daddymean.agentickeyboard.util.KeyboardSettings
 import io.github.daddymean.agentickeyboard.util.KeystrokeTrail
+import io.github.daddymean.agentickeyboard.util.ProsodyFeatures
 import io.github.daddymean.agentickeyboard.util.ProsodyCommitSource
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
@@ -215,5 +218,39 @@ class KeystrokeProsodyPrivacyTest {
                 if (c.getType(i) == android.database.Cursor.FIELD_TYPE_STRING) assertEquals("word", c.getColumnName(i))
             }
         }
+    }
+
+    @Test
+    fun `clearing learned vocabulary also clears rhythm`() {
+        typeAndCommit("xylophone")
+        settle()
+        assertEquals(1, rows())
+        vm.clearVocabulary()
+        settle()
+        assertEquals(0, rows())
+        assertNull(runBlocking { db.prosodyProfileDao().get() })
+        assertNull(runBlocking { KeyboardRepository(db).getWord("xylophone") })
+    }
+
+    @Test
+    fun `startup prunes rhythm older than the log retention window`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = KeyboardSettings(context)
+        settings.logRetentionDays = 30
+        val now = System.currentTimeMillis()
+        val day = 86_400_000L
+        val features = ProsodyFeatures(
+            ikiMeanMs = 100.0, ikiMedianMs = 100.0, ikiP90Ms = 100.0, ikiM2 = 0.0, nIntervals = 3,
+            burstShare = 0.0, hesitateShare = 0.0, pauseBeforeMs = 300, backspaces = 0,
+            lastCorrectionMs = -1, durationMs = 600, ikiBinCounts = List(16) { 0 },
+        )
+        runBlocking {
+            KeyboardRepository(db).recordWordProsody("stale", features, now = now - 40 * day)
+            KeyboardRepository(db).recordWordProsody("fresh", features, now = now - 2 * day)
+        }
+        val started = KeyboardViewModel(KeyboardRepository(db), settings)
+        settle()
+        assertNull(runBlocking { KeyboardRepository(db).getWordProsody("stale") })
+        assertNotNull(runBlocking { KeyboardRepository(db).getWordProsody("fresh") })
     }
 }

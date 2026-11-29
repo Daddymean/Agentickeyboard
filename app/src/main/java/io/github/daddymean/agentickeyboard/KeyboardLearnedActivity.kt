@@ -146,17 +146,26 @@ class KeyboardLearnedActivity : Activity() {
     private fun confirmDelete(e: KeyboardEntry) = confirm(
         // Name the entry (#231 review 2, note 3); the dialog is FLAG_SECURE via showSecure().
         "Delete \u201C${preview(e.text)}\u201D from ${e.store.title.lowercase()}?" +
-            if (e.store == KeyboardStore.WORDS) " Its next-word pairs go too." else ""
+            deleteNote(e)
     ) { it.deleteCounted(e) }
 
+    private fun deleteNote(e: KeyboardEntry): String = when {
+        e.store == KeyboardStore.WORDS -> " Its next-word pairs and typing rhythm go too."
+        e.store == KeyboardStore.TYPING_RHYTHM && e.key == KeyboardLearnedData.RHYTHM_SUMMARY_KEY ->
+            " This clears all typing rhythm. Learned words stay."
+        else -> ""
+    }
+
     private fun confirmClear(store: KeyboardStore) = confirm(
-        "Delete all ${counts[store] ?: 0} from ${store.title.lowercase()}?" +
-            when (store) {
-                KeyboardStore.CLIPBOARD -> " Pinned clips go too."
-                KeyboardStore.WORDS -> " All ${counts[KeyboardStore.WORD_PAIRS] ?: 0} next-word pairs go too."
-                else -> ""
-            }
+        "Delete all ${counts[store] ?: 0} from ${store.title.lowercase()}?" + clearNote(store)
     ) { it.clearCounted(store) }
+
+    private fun clearNote(store: KeyboardStore): String = when (store) {
+        KeyboardStore.CLIPBOARD -> " Pinned clips go too."
+        KeyboardStore.WORDS -> " All ${counts[KeyboardStore.WORD_PAIRS] ?: 0} next-word pairs and all typing rhythm go too."
+        KeyboardStore.TYPING_RHYTHM -> " Learned words stay."
+        else -> ""
+    }
 
     private fun confirmClearAll() {
         val parts = KeyboardStore.values().filter { (counts[it] ?: 0) > 0 }.map { "${counts[it]} ${it.title.lowercase()}" }

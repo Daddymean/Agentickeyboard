@@ -114,4 +114,25 @@ class WordProsodyRepositoryTest {
         val hist = repo.getProsodyProfile()!!.ikiHistogram
         assertTrue(hist.all { it.isDigit() || it == ',' })
     }
+
+    @Test
+    fun `time-based expiry drops stale rows and keeps recent ones`() = runBlocking {
+        val now = 1_700_000_000_000L
+        val day = 86_400_000L
+        repo.recordWordProsody("hello", features(100.0), now = now - 40 * day)
+        repo.recordWordProsody("world", features(120.0), now = now - 2 * day)
+        assertEquals(1, repo.pruneProsodyOlderThan(now - 30 * day))
+        assertNull(repo.getWordProsody("hello"))
+        assertNotNull(repo.getWordProsody("world"))
+        assertNotNull(repo.getProsodyProfile())
+    }
+
+    @Test
+    fun `expiry that removes every row also clears the baseline`() = runBlocking {
+        val now = 1_700_000_000_000L
+        repo.recordWordProsody("hello", features(100.0), now = now - 40 * 86_400_000L)
+        assertEquals(1, repo.pruneProsodyOlderThan(now))
+        assertEquals(0, db.wordProsodyDao().count())
+        assertNull(repo.getProsodyProfile())
+    }
 }

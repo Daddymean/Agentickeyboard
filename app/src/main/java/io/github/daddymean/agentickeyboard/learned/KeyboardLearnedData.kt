@@ -15,7 +15,7 @@ import java.util.Date
  * learned from Keith's typing or use. KEYBOARD-047, follow-up to #230 item 9.
  */
 enum class KeyboardStore(val title: String, val what: String) {
-    WORDS("Learned words", "Words you type, counted, used for suggestions and to stop auto-fix changing them. Deleting a word also deletes its next-word pairs; clearing all words clears all next-word pairs."),
+    WORDS("Learned words", "Words you type, counted, used for suggestions and to stop auto-fix changing them. Deleting a word also deletes its next-word pairs and its typing rhythm; clearing all words clears all next-word pairs and all typing rhythm."),
     WORD_PAIRS("Next-word pairs", "Which word you tend to type after another, used for next-word predictions."),
     CORRECTIONS("Auto-correct rules", "Typos you corrected and the word the keyboard now puts in their place."),
     REMOVED_RULES("Removed rules kept for Restore", "Rules the one-time cleanup removed (KEYBOARD-008), kept so Settings can put them back."),
@@ -23,7 +23,8 @@ enum class KeyboardStore(val title: String, val what: String) {
     WRITING_LOG("Writing log", "Text you ran through grammar fix or tone check, with its tone, kept for the Style Hub and personal-model export. Also pruned by its retention setting."),
     APP_STYLES("Style per app", "The writing style you picked in each app, remembered for next time."),
     CLIPBOARD("Clipboard history", "Clips the keyboard kept after you turned clipboard history on, pinned ones too. A deleted clip that's still on your clipboard isn't saved again; only a new copy is."),
-    TOUCH_CALIBRATION("Touch calibration", "How far from each key's centre you tend to tap, per letter. No text.")
+    TOUCH_CALIBRATION("Touch calibration", "How far from each key's centre you tend to tap, per letter. No text."),
+    TYPING_RHYTHM("Typing rhythm", "How quickly you type each learned word, including pauses and how often you backspace. No deleted letters are kept. Deleting a learned word deletes its rhythm too.")
 }
 
 /** One entry on the screen. [key] identifies it for delete; [text] is shown, never logged. */
@@ -60,6 +61,8 @@ class KeyboardLearnedData(
         KeyboardStore.APP_STYLES -> db.appPersonaDao().count()
         KeyboardStore.CLIPBOARD -> db.clipboardHistoryDao().count()
         KeyboardStore.TOUCH_CALIBRATION -> TouchCalibration.letters(settings.touchCalibration).size
+        // Per-word rows only; the single baseline row is shown as a summary line, not counted.
+        KeyboardStore.TYPING_RHYTHM -> db.wordProsodyDao().count()
     }
 
     /** Up to [limit] entries, most used or newest first. */
@@ -92,6 +95,22 @@ class KeyboardLearnedData(
         KeyboardStore.TOUCH_CALIBRATION -> TouchCalibration.letters(settings.touchCalibration).take(limit).map { (letter, samples) ->
             KeyboardEntry(store, letter.toString(), "Key ${letter.uppercaseChar()}", "$samples taps learned")
         }
+        KeyboardStore.TYPING_RHYTHM -> {
+            // Aggregates only; histograms are never shown.
+            val words = db.wordProsodyDao().count()
+            val summary = db.prosodyProfileDao().get()?.let {
+                KeyboardEntry(
+                    store, RHYTHM_SUMMARY_KEY, "Your typing rhythm, $words words",
+                    "typical gap ${it.ikiMeanMs.toInt()} ms · learned from ${it.wordCount} typed words · deleting this clears all typing rhythm"
+                )
+            }
+            listOfNotNull(summary) + db.wordProsodyDao().top((limit - 1).coerceAtLeast(0)).map {
+                KeyboardEntry(
+                    store, it.word, "\u201C${it.word}\u201D",
+                    "${it.sampleCount} ${if (it.sampleCount == 1) "time" else "times"}, typical gap ${it.ikiMedianEmaMs.toInt()} ms"
+                )
+            }
+        }
     }
 
     /** Deletes one entry; returns how many records went (0 if it was already gone). */
@@ -107,6 +126,7 @@ class KeyboardLearnedData(
                 mapOf(
                     KeyboardStore.WORDS to db.userVocabularyDao().deleteWord(entry.key),
                     KeyboardStore.WORD_PAIRS to db.wordBigramDao().deleteWithWord(entry.key),
+                    KeyboardStore.TYPING_RHYTHM to db.wordProsodyDao().delete(entry.key),
                 )
             }
             else -> mapOf(entry.store to deleteOne(entry))
@@ -154,7 +174,17 @@ class KeyboardLearnedData(
             val kept = TouchCalibration.withoutLetter(now, letter)
             if (kept == TouchCalibration.normalize(now)) 0 else { settings.touchCalibration = kept; 1 }
         }
+        KeyboardStore.TYPING_RHYTHM -> secureTx {
+            if (entry.key == RHYTHM_SUMMARY_KEY) clearRhythm() else db.wordProsodyDao().delete(entry.key)
+        }
     }
+
+    /** Clears every per-word rhythm row and the baseline; returns the per-word rows removed. */
+    private suspend fun clearRhythm(): Int =
+        db.wordProsodyDao().count().also {
+            db.wordProsodyDao().clearAll()
+            db.prosodyProfileDao().clearAll()
+        }
 
     /** Clears one store; returns how many records went (for WORDS, the cleared pairs too). */
     suspend fun clear(store: KeyboardStore): Int = clearCounted(store).values.sum()
@@ -186,6 +216,7 @@ class KeyboardLearnedData(
             suspend fun both(): Map<KeyboardStore, Int> = mapOf(
                 KeyboardStore.WORDS to db.userVocabularyDao().count().also { db.userVocabularyDao().clearAll() },
                 KeyboardStore.WORD_PAIRS to db.wordBigramDao().count().also { db.wordBigramDao().clearAll() },
+                KeyboardStore.TYPING_RHYTHM to clearRhythm(),
             )
             return if (inTx) both() else secureTx { both() }
         }
@@ -205,6 +236,7 @@ class KeyboardLearnedData(
             KeyboardStore.TOUCH_CALIBRATION -> TouchCalibration.letters(settings.touchCalibration).size.also {
                 if (it > 0 || settings.touchCalibration.isNotEmpty()) settings.touchCalibration = ""
             }
+            KeyboardStore.TYPING_RHYTHM -> room { clearRhythm() }
         })
     }
 
@@ -230,6 +262,8 @@ class KeyboardLearnedData(
 
     companion object {
         private const val SEP = '\u0000'
+        /** Entry key of the "Your typing rhythm" summary line; deleting it clears all rhythm. */
+        const val RHYTHM_SUMMARY_KEY = "\u0000rhythm"
         fun pairKey(first: String, second: String) = "$first$SEP$second"
         fun splitPair(key: String): Pair<String, String>? =
             key.split(SEP).takeIf { it.size == 2 }?.let { it[0] to it[1] }

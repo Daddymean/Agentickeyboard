@@ -534,6 +534,10 @@ interface WordProsodyDao {
     /** Drops the [n] least recently updated rows (keeps the table under its cap). */
     @Query("DELETE FROM word_prosody WHERE word IN (SELECT word FROM word_prosody ORDER BY updatedAt ASC, word ASC LIMIT :n)")
     suspend fun deleteOldest(n: Int): Int
+
+    /** Drops per-word rows whose last sample is older than [cutoff] (epoch millis). */
+    @Query("DELETE FROM word_prosody WHERE updatedAt < :cutoff")
+    suspend fun deleteOlderThan(cutoff: Long): Int
 }
 
 @Dao
@@ -1332,6 +1336,20 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
 
     suspend fun deleteProsodyForWord(word: String) {
         db.wordProsodyDao().delete(word)
+    }
+
+    /**
+     * Drops per-word rhythm last updated before [cutoff]. If none remain, the
+     * baseline profile is cleared too. The 2,000-row cap still applies on write.
+     * Returns how many per-word rows were removed.
+     */
+    suspend fun pruneProsodyOlderThan(cutoff: Long): Int {
+        val d = db
+        return d.withTransaction {
+            val n = d.wordProsodyDao().deleteOlderThan(cutoff)
+            if (d.wordProsodyDao().count() == 0) d.prosodyProfileDao().clearAll()
+            n
+        }
     }
 
     suspend fun getWord(word: String): UserVocabulary? {

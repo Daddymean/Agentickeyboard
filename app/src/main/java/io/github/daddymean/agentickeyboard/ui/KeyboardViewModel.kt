@@ -431,13 +431,10 @@ class KeyboardViewModel(
             repository.allAppPersonas.collect { rows -> dropDeletedActivePersona(rows) }
         }
 
-        // Data retention: expire old writing logs
-        viewModelScope.launch {
-            val days = settings?.logRetentionDays ?: 30
-            if (days > 0) {
-                repository.deleteLogsOlderThan(System.currentTimeMillis() - days * DAY_MS)
-            }
-        }
+        // Data retention: expire old writing logs and typing rhythm (biometric).
+        // Rhythm follows the same setLogRetentionDays value; Keith may pick a
+        // different policy later. Default is 30 days when unset.
+        viewModelScope.launch { pruneExpiredPersonalData() }
     }
 
     /**
@@ -676,6 +673,7 @@ class KeyboardViewModel(
         TapTrail.clear()
         // LAB-015: neither does key timing.
         clearProsodyTrail()
+        maybePruneExpiredPersonalData()
         proofreadJob?.cancel()
         predictionJob?.cancel()
         _predictiveSuggestions.value = emptyList()
@@ -872,9 +870,31 @@ class KeyboardViewModel(
 
     fun setLogRetentionDays(days: Int) {
         settings?.logRetentionDays = days
+        viewModelScope.launch { pruneExpiredPersonalData() }
     }
 
     fun getLogRetentionDays(): Int = settings?.logRetentionDays ?: 30
+
+    /**
+     * Drops writing logs and typing-rhythm rows older than [getLogRetentionDays].
+     * No-op when days is 0 (keep forever). Also called on startup and, at most
+     * once an hour, when a new editor is started.
+     */
+    private var lastProsodyPruneElapsedMs = 0L
+    private suspend fun pruneExpiredPersonalData() {
+        val days = settings?.logRetentionDays ?: 30
+        if (days <= 0) return
+        val cutoff = System.currentTimeMillis() - days * DAY_MS
+        repository.deleteLogsOlderThan(cutoff)
+        repository.pruneProsodyOlderThan(cutoff)
+        lastProsodyPruneElapsedMs = android.os.SystemClock.elapsedRealtime()
+    }
+
+    private fun maybePruneExpiredPersonalData() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastProsodyPruneElapsedMs < 3_600_000L) return
+        viewModelScope.launch { pruneExpiredPersonalData() }
+    }
 
     fun setMasteryEnabled(enabled: Boolean) {
         _isMasteryEnabled.value = enabled
@@ -1061,6 +1081,9 @@ class KeyboardViewModel(
     fun clearProsodyTrail() {
         KeystrokeTrail.clear()
         lastProsodyCommitMs = null
+        // The baseline may have been cleared from Settings in the other process: reload lazily.
+        prosodyProfileLoaded = false
+        prosodyProfileCache = null
     }
 
     /**
@@ -1896,6 +1919,8 @@ class KeyboardViewModel(
         viewModelScope.launch {
             repository.clearVocabulary()
             repository.clearBigrams()
+            repository.clearProsody()
+            clearProsodyTrail()
         }
     }
 
