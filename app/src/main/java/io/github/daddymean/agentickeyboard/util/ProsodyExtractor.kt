@@ -68,4 +68,69 @@ object ProsodyExtractor {
         val newMean = mean + delta / count
         return newMean to (m2 + delta * (x - newMean))
     }
+
+    const val DEFAULT_BURST_MS = 120.0
+    const val DEFAULT_HESITATE_MS = 400.0
+    /** Words in the baseline before burst / hesitate thresholds become relative. */
+    const val RELATIVE_THRESHOLD_WORDS = 40
+
+    /**
+     * Features for one typed word, or null when there is nothing to learn (no events,
+     * or no TAP at all). The interval series covers every consecutive pair of events,
+     * TAP or BACKSPACE, plus the gap from the last event to [commitElapsedMs]: a
+     * correction is part of the rhythm. [previousCommitElapsedMs] is the previous word
+     * commit in this editor session, or null.
+     *
+     * [events] carry timestamps and kinds only; there is nothing else to extract from.
+     */
+    fun extract(
+        events: List<KeystrokeTrail.Event>,
+        commitElapsedMs: Long,
+        previousCommitElapsedMs: Long?,
+        profileWordCount: Int = 0,
+        profileIkiMeanMs: Double = 0.0,
+    ): ProsodyFeatures? {
+        if (events.isEmpty()) return null
+        val firstTap = events.firstOrNull { it.kind == KeystrokeTrail.Kind.TAP } ?: return null
+        val iki = DoubleArray(events.size)
+        for (i in 1 until events.size) iki[i - 1] = clampIki(events[i].tElapsedMs - events[i - 1].tElapsedMs)
+        iki[events.size - 1] = clampIki(commitElapsedMs - events.last().tElapsedMs)
+        val n = iki.size
+        val mean = iki.average()
+        val sorted = iki.sortedArray()
+        val median = sorted[n / 2]
+        val p90 = sorted[kotlin.math.floor(0.9 * (n - 1)).toInt()]
+        val m2 = iki.sumOf { (it - mean) * (it - mean) }
+        val relative = profileWordCount >= RELATIVE_THRESHOLD_WORDS && profileIkiMeanMs > 0
+        val burstMs = if (relative) maxOf(80.0, 0.6 * profileIkiMeanMs) else DEFAULT_BURST_MS
+        val hesitateMs = if (relative) maxOf(300.0, 2.0 * profileIkiMeanMs) else DEFAULT_HESITATE_MS
+        val bins = IntArray(BINS)
+        iki.forEach { bins[ikiBin(it)]++ }
+        val backspaces = events.count { it.kind == KeystrokeTrail.Kind.BACKSPACE }
+        val lastBackspace = events.lastOrNull { it.kind == KeystrokeTrail.Kind.BACKSPACE }
+        val pause = previousCommitElapsedMs?.let { prev ->
+            val raw = firstTap.tElapsedMs - prev
+            when {
+                raw > PAUSE_DROP_MS -> -1L // idle editor, not a think before the word
+                raw < PAUSE_MIN_MS -> PAUSE_MIN_MS
+                else -> raw
+            }
+        } ?: -1L
+        return ProsodyFeatures(
+            ikiMeanMs = mean,
+            ikiMedianMs = median,
+            ikiP90Ms = p90,
+            ikiM2 = m2,
+            nIntervals = n,
+            burstShare = iki.count { it < burstMs }.toDouble() / n,
+            hesitateShare = iki.count { it > hesitateMs }.toDouble() / n,
+            pauseBeforeMs = pause,
+            backspaces = backspaces,
+            lastCorrectionMs = lastBackspace?.let { (commitElapsedMs - it.tElapsedMs).coerceAtLeast(0) } ?: -1L,
+            durationMs = (commitElapsedMs - events.first().tElapsedMs).coerceAtLeast(0),
+            ikiBinCounts = bins.toList(),
+        )
+    }
+
+    private fun clampIki(ms: Long): Double = ms.coerceIn(IKI_MIN_MS, IKI_MAX_MS).toDouble()
 }

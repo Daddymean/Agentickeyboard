@@ -30,6 +30,8 @@ class KeyboardSettings(context: Context) {
         const val DEFAULT_KEY_HEIGHT_SCALE = 1.15f
         const val KEY_PROOFREAD = "proofread_as_you_type"
         const val KEY_LEARNING_PAUSED = "learning_paused"
+        /** LAB-015: learn typing rhythm (timing only). Opt-in, off by default. */
+        const val KEY_PROSODY_CAPTURE = "prosody_capture"
         const val KEY_HAPTICS = "haptics_enabled"
         const val KEY_VOICE_LOCK = "voice_lock"
         const val KEY_SEND_GUARD = "send_guard"
@@ -146,6 +148,11 @@ class KeyboardSettings(context: Context) {
     var isLearningPaused: Boolean
         get() = prefs.getBoolean(KEY_LEARNING_PAUSED, false)
         set(value) = prefs.edit().putBoolean(KEY_LEARNING_PAUSED, value).apply()
+
+    /** LAB-015: typing rhythm is behavioural data, so capture is opt-in (default false). */
+    var isProsodyCaptureEnabled: Boolean
+        get() = prefs.getBoolean(KEY_PROSODY_CAPTURE, false)
+        set(value) = prefs.edit().putBoolean(KEY_PROSODY_CAPTURE, value).apply()
 
     var isHapticsEnabled: Boolean
         get() = prefs.getBoolean(KEY_HAPTICS, true)
