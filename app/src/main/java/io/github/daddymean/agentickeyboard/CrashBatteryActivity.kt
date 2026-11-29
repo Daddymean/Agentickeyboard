@@ -99,7 +99,7 @@ class CrashBatteryActivity : Activity() {
     private fun confirmClear() {
         AlertDialog.Builder(this)
             .setTitle("Clear this data?")
-            .setMessage("Deletes crash records and battery samples stored on this phone. This cannot be undone. The current session timer keeps running.")
+            .setMessage("Deletes crash records, battery samples, and the session timer stored on this phone. This cannot be undone.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Clear") { _, _ ->
                 runCatching { store.clear() }

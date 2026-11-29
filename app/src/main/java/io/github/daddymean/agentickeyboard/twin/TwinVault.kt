@@ -1,6 +1,7 @@
 package io.github.daddymean.agentickeyboard.twin
 
 import android.content.Context
+import io.github.daddymean.agentickeyboard.diagnostics.DiagnosticsStore
 import io.github.daddymean.agentickeyboard.twin.capsule.CapsuleStore
 import io.github.daddymean.agentickeyboard.twin.consent.ConsentStore
 import io.github.daddymean.agentickeyboard.twin.deadman.DeadManStore
@@ -82,7 +83,8 @@ object TwinVault {
     fun deleteAll(context: Context) {
         deleteAll(
             journal(context), TwinLearning.store(context), deadMan(context), memory(context), consent(context), capsules(context),
-            EncryptedVectorIndex.file(context)
+            EncryptedVectorIndex.file(context),
+            DiagnosticsStore.of(context)
         )
     }
 
@@ -93,7 +95,8 @@ object TwinVault {
         memory: MemoryStore? = null,
         consent: ConsentStore? = null,
         capsules: CapsuleStore? = null,
-        vectorIndex: File? = null
+        vectorIndex: File? = null,
+        diagnostics: DiagnosticsStore? = null
     ) {
         journal.deleteAll()
         capsules?.deleteAll()
@@ -102,6 +105,7 @@ object TwinVault {
         deadMan?.delete()
         vectorIndex?.let { it.delete(); File(it.path + ".tmp").delete() }
         store.deleteAll() // also destroys the shared Keystore key
+        diagnostics?.clear()
         TwinLedger.changed()
     }
 }

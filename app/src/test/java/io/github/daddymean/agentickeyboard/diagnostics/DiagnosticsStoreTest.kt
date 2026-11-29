@@ -9,6 +9,7 @@ import java.nio.file.Files
 
 class DiagnosticsStoreTest {
     private lateinit var store: DiagnosticsStore
+    private val now = 1_700_000_000_000L
 
     @Before
     fun setUp() {
@@ -22,10 +23,10 @@ class DiagnosticsStoreTest {
             IllegalStateException(secret),
             "1.0 (2)",
             "Android 15 (SDK 35)",
-            timestampEpochMs = 1000L
+            timestampEpochMs = now
         )
         store.recordCrash(record)
-        val loaded = store.listCrashes()
+        val loaded = store.listCrashes(nowEpochMs = now)
         assertEquals(1, loaded.size)
         assertEquals(record, loaded.single())
         assertFalse(loaded.single().toStoredString().contains(secret))
@@ -34,7 +35,7 @@ class DiagnosticsStoreTest {
         repeat(DiagnosticsStore.MAX_CRASHES + 5) { i ->
             store.recordCrash(
                 CrashRecord(
-                    timestampEpochMs = 2000L + i,
+                    timestampEpochMs = now + 1_000 + i,
                     exceptionClass = "java.lang.RuntimeException",
                     stack = "java.lang.RuntimeException\n  at Foo.bar(Foo.kt:1)\n",
                     appVersion = "1.0 (2)",
@@ -42,17 +43,18 @@ class DiagnosticsStoreTest {
                 )
             )
         }
-        val all = store.listCrashes()
+        val all = store.listCrashes(nowEpochMs = now + 10_000)
         assertEquals(DiagnosticsStore.MAX_CRASHES, all.size)
-        assertTrue(all.none { it.timestampEpochMs == 1000L })
-        assertEquals((2000L + 5 until 2000L + DiagnosticsStore.MAX_CRASHES + 5).toList().reversed(), all.map { it.timestampEpochMs })
+        assertTrue(all.none { it.timestampEpochMs == now })
+        val start = now + 1_000 + 5
+        assertEquals((start until start + DiagnosticsStore.MAX_CRASHES).toList().reversed(), all.map { it.timestampEpochMs })
     }
 
     @Test
-    fun clearRemovesCrashesAndSamplesButKeepsTheSession() {
+    fun clearRemovesCrashesSamplesAndSessionState() {
         store.recordSessionStart(nowEpochMs = 10_000L, elapsedRealtimeMs = 1_000L)
         store.recordCrash(
-            CrashRecord(1L, "java.lang.RuntimeException", "java.lang.RuntimeException\n", "1.0", "Android 15")
+            CrashRecord(now, "java.lang.RuntimeException", "java.lang.RuntimeException\n", "1.0", "Android 15")
         )
         store.addSample(MetricSample(10_000L, 0L, 5L, 80, false))
         val before = store.snapshot(20_000L, elapsedRealtimeMs = 6_000L, processCpuMs = 50L, battery = null)
@@ -60,12 +62,13 @@ class DiagnosticsStoreTest {
         assertEquals(5_000L, before.sessionElapsedMs)
 
         store.clear()
-        assertTrue(store.listCrashes().isEmpty())
+        assertTrue(store.listCrashes(nowEpochMs = now).isEmpty())
         assertTrue(store.listSamples().isEmpty())
 
         val after = store.snapshot(30_000L, elapsedRealtimeMs = 8_000L, processCpuMs = 70L, battery = null)
         assertEquals(1, after.sessionCount)
-        assertEquals(7_000L, after.sessionElapsedMs)
+        assertEquals(0L, after.sessionElapsedMs)
+        assertEquals(0L, after.lifetimeSessionMs)
     }
 
     @Test
@@ -87,4 +90,27 @@ class DiagnosticsStoreTest {
         assertEquals(3L, samples.first().timestampEpochMs)
         assertEquals((DiagnosticsStore.MAX_SAMPLES + 2).toLong(), samples.last().timestampEpochMs)
     }
+
+    @Test
+    fun crashRecordsOlderThanThirtyDaysAreDropped() {
+        val fresh = crash(now)
+        val keepEdge = crash(now - DiagnosticsStore.CRASH_TTL_MS)
+        val expired = crash(now - DiagnosticsStore.CRASH_TTL_MS - 1)
+        store.recordCrash(expired, nowEpochMs = expired.timestampEpochMs)
+        store.recordCrash(keepEdge, nowEpochMs = keepEdge.timestampEpochMs)
+        store.recordCrash(fresh, nowEpochMs = now)
+        val afterWrite = store.listCrashes(nowEpochMs = now)
+        assertEquals(listOf(now, keepEdge.timestampEpochMs), afterWrite.map { it.timestampEpochMs })
+
+        store.expireCrashes(now + 1)
+        assertEquals(listOf(now), store.listCrashes(nowEpochMs = now + 1).map { it.timestampEpochMs })
+    }
+
+    private fun crash(timestampEpochMs: Long) = CrashRecord(
+        timestampEpochMs = timestampEpochMs,
+        exceptionClass = "java.lang.RuntimeException",
+        stack = "java.lang.RuntimeException\n  at Foo.bar(Foo.kt:1)\n",
+        appVersion = "1.0 (2)",
+        osVersion = "Android 15 (SDK 35)"
+    )
 }

@@ -9,6 +9,9 @@ import io.github.daddymean.agentickeyboard.db.KeyboardRepository
 import io.github.daddymean.agentickeyboard.db.LearnedCorrection
 import io.github.daddymean.agentickeyboard.db.UserVocabulary
 import io.github.daddymean.agentickeyboard.db.WritingLog
+import io.github.daddymean.agentickeyboard.diagnostics.CrashRecord
+import io.github.daddymean.agentickeyboard.diagnostics.DiagnosticsStore
+import io.github.daddymean.agentickeyboard.diagnostics.MetricSample
 import io.github.daddymean.agentickeyboard.util.KeyboardSettings
 import io.github.daddymean.agentickeyboard.util.LearnedRuleCleanup
 import kotlinx.coroutines.runBlocking
@@ -21,6 +24,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.nio.file.Files
 
 /** KEYBOARD-047: each keyboard store's delete-one and clear paths, clear-all, and secure_delete. */
 @RunWith(RobolectricTestRunner::class)
@@ -219,5 +223,23 @@ class KeyboardLearnedDataTest {
         repo.learnCorrections(listOf("teh" to "the"))
         assertEquals(1, repo.getCorrectionForTypo("teh")?.count)
     }
+
+    @Test
+    fun clearAllAlsoClearsDiagnostics() = runBlocking {
+        val diagnostics = DiagnosticsStore(Files.createTempDirectory("kld-diagnostics").toFile())
+        val now = 1_700_000_000_000L
+        diagnostics.recordSessionStart(now, elapsedRealtimeMs = 1_000L)
+        diagnostics.recordCrash(CrashRecord(now, "java.lang.RuntimeException", "java.lang.RuntimeException\n", "1.0", "Android 15"))
+        diagnostics.addSample(MetricSample(now, 0L, 5L, 80, false))
+        diagnostics.snapshot(now, elapsedRealtimeMs = 2_000L, processCpuMs = 10L, battery = null)
+        val learned = KeyboardLearnedData(db, settings, cleanup, diagnostics)
+        learned.clearAll()
+        assertTrue(diagnostics.listCrashes(nowEpochMs = now).isEmpty())
+        assertTrue(diagnostics.listSamples().isEmpty())
+        val after = diagnostics.snapshot(now + 1, elapsedRealtimeMs = 3_000L, processCpuMs = 20L, battery = null)
+        assertEquals(1, after.sessionCount)
+        assertEquals(0L, after.lifetimeSessionMs)
+    }
+
 }
 

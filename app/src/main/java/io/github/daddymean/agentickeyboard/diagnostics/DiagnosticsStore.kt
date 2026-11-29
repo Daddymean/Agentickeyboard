@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import java.io.File
@@ -21,7 +22,7 @@ class DiagnosticsStore(private val root: File) {
     private val samplesFile get() = File(root, SAMPLES_FILE)
     private val stateFile get() = File(root, STATE_FILE)
 
-    fun recordCrash(record: CrashRecord) {
+    fun recordCrash(record: CrashRecord, nowEpochMs: Long = record.timestampEpochMs) {
         lock.withLock {
             crashesDir.mkdirs()
             val name = "crash-${record.timestampEpochMs}-${System.nanoTime()}.txt"
@@ -29,15 +30,22 @@ class DiagnosticsStore(private val root: File) {
             val body = record.toStoredString()
             val trimmed = if (body.length > MAX_CRASH_CHARS) body.take(MAX_CRASH_CHARS) else body
             file.writeText(trimmed)
+            expireCrashesLocked(nowEpochMs)
             rotateCrashesLocked()
         }
     }
 
-    fun listCrashes(): List<CrashRecord> = lock.withLock {
+    fun listCrashes(nowEpochMs: Long = System.currentTimeMillis()): List<CrashRecord> = lock.withLock {
+        expireCrashesLocked(nowEpochMs)
         val files = crashesDir.listFiles()?.sortedByDescending { it.name }.orEmpty()
         files.mapNotNull { file ->
             runCatching { CrashRecord.fromStoredString(file.readText()) }.getOrNull()
         }
+    }
+
+    /** Drops crash records older than [CRASH_TTL_MS]. Called on write, list, and process start. */
+    fun expireCrashes(nowEpochMs: Long) {
+        lock.withLock { expireCrashesLocked(nowEpochMs) }
     }
 
     fun recordSessionStart(nowEpochMs: Long, elapsedRealtimeMs: Long) {
@@ -99,11 +107,21 @@ class DiagnosticsStore(private val root: File) {
 
     fun listSamples(): List<MetricSample> = lock.withLock { readSamplesLocked() }
 
-    /** Deletes crash records and health samples. The current session keeps running. */
+    /** Deletes crash records, health samples, and session state (count and lifetime). */
     fun clear() {
         lock.withLock {
             crashesDir.listFiles()?.forEach { it.delete() }
             samplesFile.delete()
+            stateFile.delete()
+        }
+    }
+
+    private fun expireCrashesLocked(nowEpochMs: Long) {
+        val cutoff = nowEpochMs - CRASH_TTL_MS
+        crashesDir.listFiles()?.forEach { file ->
+            val timestamp = runCatching { CrashRecord.fromStoredString(file.readText()) }.getOrNull()?.timestampEpochMs
+                ?: file.name.removePrefix("crash-").substringBefore('-').toLongOrNull()
+            if (timestamp != null && timestamp < cutoff) file.delete()
         }
     }
 
@@ -167,6 +185,7 @@ class DiagnosticsStore(private val root: File) {
         const val MAX_CRASHES = 20
         const val MAX_CRASH_CHARS = 32_768
         const val MAX_SAMPLES = 60
+        const val CRASH_TTL_MS = 30L * 24 * 60 * 60 * 1000
 
         fun of(context: Context): DiagnosticsStore =
             DiagnosticsStore(File(context.applicationContext.filesDir, DIR))
@@ -218,7 +237,7 @@ object CrashHandler {
             }
             if (previous != null) {
                 previous.uncaughtException(thread, throwable)
-            } else {
+            } else if (!Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
                 Process.killProcess(Process.myPid())
                 System.exit(10)
             }

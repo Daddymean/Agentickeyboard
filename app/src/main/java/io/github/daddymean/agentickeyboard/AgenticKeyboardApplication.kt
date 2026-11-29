@@ -91,6 +91,7 @@ class AgenticKeyboardApplication : Application() {
         appScope.launch {
             runCatching {
                 val store = DiagnosticsStore.of(this@AgenticKeyboardApplication)
+                store.expireCrashes(System.currentTimeMillis())
                 store.recordSessionStart(System.currentTimeMillis(), ProcessHealth.elapsedRealtimeMs())
                 val battery = ProcessHealth.readBattery(this@AgenticKeyboardApplication)
                 val snap = store.snapshot(
