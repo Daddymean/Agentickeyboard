@@ -3,6 +3,7 @@ package io.github.daddymean.agentickeyboard.learned
 import android.content.SharedPreferences
 import androidx.room.withTransaction
 import io.github.daddymean.agentickeyboard.db.AppDatabase
+import io.github.daddymean.agentickeyboard.db.KeyboardRepository
 import io.github.daddymean.agentickeyboard.db.refreshProsodyBaseline
 import io.github.daddymean.agentickeyboard.util.ClipboardCutoff
 import io.github.daddymean.agentickeyboard.util.KeyboardSettings
@@ -186,8 +187,8 @@ class KeyboardLearnedData(
     /** Clears every per-word rhythm row and the baseline; returns the per-word rows removed. */
     private suspend fun clearRhythm(): Int =
         db.wordProsodyDao().count().also {
-            db.wordProsodyDao().clearAll()
-            db.prosodyProfileDao().clearAll()
+            // Already inside secureTx; bump the generation without taking the mutex.
+            KeyboardRepository.clearProsodyInTransaction(db)
         }
 
     /** Clears one store; returns how many records went (for WORDS, the cleared pairs too). */

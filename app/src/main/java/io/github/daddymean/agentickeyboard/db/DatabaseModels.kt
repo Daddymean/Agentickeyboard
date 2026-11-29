@@ -1414,17 +1414,28 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
     /** Forgets all typing rhythm: every per-word row and the baseline, with secure_delete. */
     suspend fun clearProsody() {
         val d = db
+        // Mutex first, then the transaction. Never take the mutex while a
+        // transaction is already open (that inverts this order and deadlocks
+        // against [recordWordProsody]).
         prosodyMutex.withLock {
-            wipeGeneration.incrementAndGet()
             d.withTransaction {
-                d.openHelper.writableDatabase.query("PRAGMA secure_delete = ON").use { it.moveToFirst() }
-                d.wordProsodyDao().clearAll()
-                d.prosodyProfileDao().clearAll()
+                clearProsodyInTransaction()
             }
             runCatching {
                 d.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
             }
         }
+    }
+
+    /**
+     * Mutex-free wipe for a caller already inside a Room transaction (passport
+     * import, learned-data [secureTx]). Bumps the wipe generation first so an
+     * in-flight [recordWordProsody] fails its in-transaction check and writes
+     * nothing, without taking [prosodyMutex] (which would deadlock: mutex then
+     * transaction vs transaction then mutex).
+     */
+    suspend fun clearProsodyInTransaction() {
+        Companion.clearProsodyInTransaction(db)
     }
 
     suspend fun deleteProsodyForWord(word: String) {
@@ -1572,6 +1583,17 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
         /** Shared by every repository in this process so a wipe cannot lose a race to a stale write. */
         private val prosodyMutex = Mutex()
         private val wipeGeneration = AtomicInteger(0)
+
+        /**
+         * Mutex-free wipe. The caller must already be inside a Room transaction
+         * and must not hold or take [prosodyMutex].
+         */
+        internal suspend fun clearProsodyInTransaction(db: AppDatabase) {
+            wipeGeneration.incrementAndGet()
+            db.openHelper.writableDatabase.query("PRAGMA secure_delete = ON").use { it.moveToFirst() }
+            db.wordProsodyDao().clearAll()
+            db.prosodyProfileDao().clearAll()
+        }
     }
 
     /** Bumped at the start of each [clearProsody]; in-flight writes with an older value are dropped. */

@@ -2,17 +2,22 @@ package io.github.daddymean.agentickeyboard.db
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import io.github.daddymean.agentickeyboard.util.ProsodyExtractor
 import io.github.daddymean.agentickeyboard.util.ProsodyFeatures
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -164,6 +169,44 @@ class WordProsodyRepositoryTest {
         repo.clearProsody()
         proceed.complete(Unit)
         write.await()
+        assertEquals(0, db.wordProsodyDao().count())
+        assertNull(repo.getProsodyProfile())
+    }
+
+    @Test
+    fun `a capture overlapping a passport import neither deadlocks nor leaves rhythm`() = runBlocking {
+        repo.recordWordProsody("hello", features(100.0), now = 1)
+        assertEquals(1, db.wordProsodyDao().count())
+        val staleGeneration = repo.prosodyWipeGeneration
+        val importHoldsTx = CompletableDeferred<Unit>()
+        val writeMayStart = CompletableDeferred<Unit>()
+        // Same lock order as KeyboardPassportTransfer.apply() when vocabulary is
+        // replaced: already inside database.withTransaction, then a mutex-free wipe.
+        val importer = async {
+            db.withTransaction {
+                importHoldsTx.complete(Unit)
+                writeMayStart.await()
+                delay(50)
+                repo.clearProsodyInTransaction()
+            }
+        }
+        importHoldsTx.await()
+        val write = async {
+            writeMayStart.complete(Unit)
+            repo.recordWordProsody(
+                "world", features(120.0), now = 2,
+                captureAllowed = { true },
+                expectedWipeGeneration = staleGeneration,
+            )
+        }
+        try {
+            withTimeout(8_000) {
+                importer.await()
+                write.await()
+            }
+        } catch (e: TimeoutCancellationException) {
+            fail("DEADLOCK: capture write and passport-style in-transaction wipe did not finish within 8s")
+        }
         assertEquals(0, db.wordProsodyDao().count())
         assertNull(repo.getProsodyProfile())
     }
