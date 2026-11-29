@@ -5,6 +5,8 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import io.github.daddymean.agentickeyboard.util.ProsodyExtractor
 import io.github.daddymean.agentickeyboard.util.ProsodyFeatures
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -138,6 +140,32 @@ class WordProsodyRepositoryTest {
         // The expired 100 ms sample is not in the rebuilt histogram.
         assertEquals(0, ProsodyExtractor.decodeHistogram(profile.ikiHistogram)[ProsodyExtractor.ikiBin(100.0)])
         assertEquals(1, ProsodyExtractor.decodeHistogram(profile.ikiHistogram)[ProsodyExtractor.ikiBin(180.0)])
+    }
+
+    @Test
+    fun `an in-flight capture that started before a wipe writes nothing after it`() = runBlocking {
+        repo.recordWordProsody("hello", features(100.0), now = 1)
+        assertEquals(1, db.wordProsodyDao().count())
+        val staleGeneration = repo.prosodyWipeGeneration
+        val started = CompletableDeferred<Unit>()
+        val proceed = CompletableDeferred<Unit>()
+        val write = async {
+            started.complete(Unit)
+            proceed.await()
+            // The outer gate already passed (captureAllowed stays true) with the
+            // generation snapshotted before clearProsody ran.
+            repo.recordWordProsody(
+                "world", features(120.0), now = 2,
+                captureAllowed = { true },
+                expectedWipeGeneration = staleGeneration,
+            )
+        }
+        started.await()
+        repo.clearProsody()
+        proceed.complete(Unit)
+        write.await()
+        assertEquals(0, db.wordProsodyDao().count())
+        assertNull(repo.getProsodyProfile())
     }
 
     @Test

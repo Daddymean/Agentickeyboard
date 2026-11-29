@@ -26,6 +26,8 @@ import io.github.daddymean.agentickeyboard.util.ProsodyFeatures
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
@@ -1378,18 +1380,29 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
     /**
      * Folds one typed word's rhythm into its `word_prosody` row and the baseline, in one
      * transaction. Callers gate on the learning toggle and sensitive fields first.
+     * [captureAllowed] and [expectedWipeGeneration] are re-checked inside the
+     * transaction so a wipe that won the mutex cannot be undone by a stale write.
      */
-    suspend fun recordWordProsody(word: String, features: ProsodyFeatures, now: Long = System.currentTimeMillis()) {
+    suspend fun recordWordProsody(
+        word: String,
+        features: ProsodyFeatures,
+        now: Long = System.currentTimeMillis(),
+        captureAllowed: () -> Boolean = { true },
+        expectedWipeGeneration: Int = prosodyWipeGeneration,
+    ) {
         val d = db
-        d.withTransaction {
-            val words = d.wordProsodyDao()
-            words.upsert(WordProsody.merge(words.get(word), word, features, now))
-            val over = words.count() - WORD_PROSODY_CAP
-            val evicted = if (over > 0) words.deleteOldest(over) else 0
-            if (evicted > 0) {
-                refreshProsodyBaseline(d, now)
-            } else {
-                d.prosodyProfileDao().upsert(ProsodyProfile.merge(d.prosodyProfileDao().get(), features, now))
+        prosodyMutex.withLock {
+            d.withTransaction {
+                if (!captureAllowed() || expectedWipeGeneration != wipeGeneration.get()) return@withTransaction
+                val words = d.wordProsodyDao()
+                words.upsert(WordProsody.merge(words.get(word), word, features, now))
+                val over = words.count() - WORD_PROSODY_CAP
+                val evicted = if (over > 0) words.deleteOldest(over) else 0
+                if (evicted > 0) {
+                    refreshProsodyBaseline(d, now)
+                } else {
+                    d.prosodyProfileDao().upsert(ProsodyProfile.merge(d.prosodyProfileDao().get(), features, now))
+                }
             }
         }
     }
@@ -1401,13 +1414,16 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
     /** Forgets all typing rhythm: every per-word row and the baseline, with secure_delete. */
     suspend fun clearProsody() {
         val d = db
-        d.withTransaction {
-            d.openHelper.writableDatabase.query("PRAGMA secure_delete = ON").use { it.moveToFirst() }
-            d.wordProsodyDao().clearAll()
-            d.prosodyProfileDao().clearAll()
-        }
-        runCatching {
-            d.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+        prosodyMutex.withLock {
+            wipeGeneration.incrementAndGet()
+            d.withTransaction {
+                d.openHelper.writableDatabase.query("PRAGMA secure_delete = ON").use { it.moveToFirst() }
+                d.wordProsodyDao().clearAll()
+                d.prosodyProfileDao().clearAll()
+            }
+            runCatching {
+                d.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+            }
         }
     }
 
@@ -1552,5 +1568,12 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
 
         /** LAB-015: at most this many words keep a rhythm row; the oldest are dropped. */
         const val WORD_PROSODY_CAP = 2_000
+
+        /** Shared by every repository in this process so a wipe cannot lose a race to a stale write. */
+        private val prosodyMutex = Mutex()
+        private val wipeGeneration = AtomicInteger(0)
     }
+
+    /** Bumped at the start of each [clearProsody]; in-flight writes with an older value are dropped. */
+    val prosodyWipeGeneration: Int get() = wipeGeneration.get()
 }

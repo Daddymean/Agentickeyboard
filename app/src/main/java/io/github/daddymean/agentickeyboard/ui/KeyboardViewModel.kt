@@ -379,7 +379,12 @@ class KeyboardViewModel(
             KeyboardSettings.KEY_LEARNING_PAUSED -> _isLearningPaused.value = s.isLearningPaused
             KeyboardSettings.KEY_PROSODY_CAPTURE -> {
                 _isProsodyCaptureEnabled.value = s.isProsodyCaptureEnabled
-                if (!s.isProsodyCaptureEnabled) clearProsodyTrail()
+                if (!s.isProsodyCaptureEnabled) {
+                    clearProsodyTrail()
+                    // Companion may have already wiped; bump this process's generation
+                    // so an in-flight IME write cannot restore rows.
+                    viewModelScope.launch { repository.clearProsody() }
+                }
             }
             KeyboardSettings.KEY_HAPTICS -> _isHapticsEnabled.value = s.isHapticsEnabled
             KeyboardSettings.KEY_VOICE_LOCK -> _isVoiceLockEnabled.value = s.isVoiceLockEnabled
@@ -1063,7 +1068,13 @@ class KeyboardViewModel(
     private var prosodyProfileCache: ProsodyProfile? = null
     private var prosodyProfileLoaded = false
 
-    private fun prosodyCaptureAllowed(): Boolean = _isProsodyCaptureEnabled.value && isLearningAllowed()
+    private fun prosodyCaptureAllowed(): Boolean = isProsodyCaptureStillEnabled() && isLearningAllowed()
+
+    /** Memory flag plus the SharedPreferences value, so a companion toggle-off is visible here. */
+    private fun isProsodyCaptureStillEnabled(): Boolean {
+        val pref = settings?.isProsodyCaptureEnabled
+        return if (pref == null) _isProsodyCaptureEnabled.value else pref && _isProsodyCaptureEnabled.value
+    }
 
     /** A letter was typed. Records a timestamp only: no character is passed or kept. */
     fun onProsodyTap() {
@@ -1112,7 +1123,8 @@ class KeyboardViewModel(
         if (events.none { it.kind == KeystrokeTrail.Kind.TAP }) return
         viewModelScope.launch {
             // Re-check: paused, switched to a sensitive field, or toggled off since the gate.
-            if (!isLearningAllowed() || !_isProsodyCaptureEnabled.value) return@launch
+            if (!isLearningAllowed() || !isProsodyCaptureStillEnabled()) return@launch
+            val wipeGeneration = repository.prosodyWipeGeneration
             try {
                 if (!prosodyProfileLoaded) {
                     prosodyProfileCache = repository.getProsodyProfile()
@@ -1124,8 +1136,17 @@ class KeyboardViewModel(
                     profileWordCount = profile?.wordCount ?: 0,
                     profileIkiMeanMs = profile?.ikiMeanMs ?: 0.0,
                 ) ?: return@launch
-                if (!isLearningAllowed() || !_isProsodyCaptureEnabled.value) return@launch
-                repository.recordWordProsody(cleaned, features)
+                if (!isLearningAllowed() || !isProsodyCaptureStillEnabled()) return@launch
+                repository.recordWordProsody(
+                    cleaned, features,
+                    captureAllowed = { isLearningAllowed() && isProsodyCaptureStillEnabled() },
+                    expectedWipeGeneration = wipeGeneration,
+                )
+                // If consent was withdrawn while the write ran, drop anything that landed.
+                if (!isLearningAllowed() || !isProsodyCaptureStillEnabled()) {
+                    repository.clearProsody()
+                    return@launch
+                }
                 prosodyProfileCache = repository.getProsodyProfile()
                 onProsodyFeaturesRecorded(features)
             } catch (e: CancellationException) {
