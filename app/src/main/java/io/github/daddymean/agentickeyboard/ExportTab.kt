@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.daddymean.agentickeyboard.ondevice.GemmaSettingsSection
+import io.github.daddymean.agentickeyboard.provenance.KeystoreReceiptSigner
 import io.github.daddymean.agentickeyboard.ui.GeminiApiKeyCard
 import io.github.daddymean.agentickeyboard.ui.KeyboardMasteryCard
 import io.github.daddymean.agentickeyboard.ui.KeyboardViewModel
@@ -134,6 +135,8 @@ private fun KeyboardSettingsCard(viewModel: KeyboardViewModel) {
 
     var retentionDays by remember { mutableStateOf(viewModel.getLogRetentionDays()) }
     var haggleOn by remember { mutableStateOf(viewModel.isHaggleModeEnabled()) }
+    var proofOn by remember { mutableStateOf(viewModel.isProofOfThoughtEnabled()) }
+    var proofStatus by remember { mutableStateOf("") }
     var haggleStatus by remember { mutableStateOf("") }
     var toneOut by remember { mutableStateOf(viewModel.isToneMirrorOutgoing()) }
     var toneIn by remember { mutableStateOf(viewModel.isToneMirrorIncoming()) }
@@ -167,6 +170,22 @@ private fun KeyboardSettingsCard(viewModel: KeyboardViewModel) {
                 checked = isAutoFix,
                 onCheckedChange = { viewModel.setAutoFixEnabled(it) }
             )
+            SettingSwitchRow(
+                title = "Proof of Thought 🧾",
+                description = "The keyboard notes, in memory only, which characters you typed or swiped and which came from AI, pastes or elsewhere. The 🧾 AI tool then copies a signed receipt (a hash of the text, never the text) that shows how the message was written. Long-press 🧾 to copy this app's key card for whoever checks receipts. Never in password/incognito fields. Applies from the next field you open.",
+                checked = proofOn,
+                onCheckedChange = { proofOn = it; viewModel.setProofOfThoughtEnabled(it); proofStatus = "" }
+            )
+            if (proofOn) {
+                TextButton(onClick = {
+                    proofStatus = if (runCatching { KeystoreReceiptSigner().rotateAll() }.isSuccess) {
+                        "New identity: later receipts use fresh keys, unlinked to earlier ones. Share new key cards."
+                    } else "Couldn't reset the receipt keys."
+                }) { Text("New identity (replace all receipt keys)", fontSize = 11.sp) }
+                if (proofStatus.isNotEmpty()) {
+                    Text(proofStatus, fontSize = 10.sp, color = colors.textSecondary)
+                }
+            }
             SettingSwitchRow(
                 title = "Haggle mode",
                 description = "Suggests counter-offers from your imported Flip sold prices when your draft names an item and a price. Suggestions only; it never types or sends for you. Off in password/incognito fields.",

@@ -171,6 +171,10 @@ fun AgenticKeyboardLayout(
     onPlaygroundTextChange: (String) -> Unit = {},
     // Opens the app's keyboard settings; null hides the gear (e.g. in-app playground).
     onOpenSettings: (() -> Unit)? = null,
+    /** Proof of Thought: sign a receipt for the field; the message comes back on the main thread. */
+    onReceipt: (((String) -> Unit) -> Unit)? = null,
+    /** Proof of Thought: copy this app's key card. */
+    onKeyCard: (((String) -> Unit) -> Unit)? = null,
     // Height of the system navigation bar the IME window extends behind; the
     // keyboard background fills it while the keys stay above it.
     navigationBarInset: Dp = 0.dp,
@@ -1724,6 +1728,25 @@ fun AgenticKeyboardLayout(
                                 viewModel.setEditBarExpanded(!showEditBar)
                             },
                             modifier = Modifier.testTag("action_select")
+                        )
+                    }
+
+                    if (onReceipt != null && !inPlaygroundMode && viewModel.isProofOfThoughtEnabled()) {
+                        AiActionButton(
+                            label = "Receipt",
+                            icon = "🧾",
+                            onClick = {
+                                buzz(HapticFeedbackType.TextHandleMove)
+                                gestureAlert = "🧾 Signing…"
+                                onReceipt { gestureAlert = it }
+                            },
+                            onLongPress = onKeyCard?.let { keyCard ->
+                                {
+                                    buzz(HapticFeedbackType.LongPress)
+                                    keyCard { gestureAlert = it }
+                                }
+                            },
+                            modifier = Modifier.testTag("action_receipt")
                         )
                     }
 

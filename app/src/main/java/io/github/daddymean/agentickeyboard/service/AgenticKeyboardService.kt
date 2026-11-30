@@ -47,9 +47,11 @@ import io.github.daddymean.agentickeyboard.MainActivity
 import io.github.daddymean.agentickeyboard.SnippetVaultActivity
 import io.github.daddymean.agentickeyboard.db.ClipboardHistoryItem
 import io.github.daddymean.agentickeyboard.db.KeyboardRepository
+import io.github.daddymean.agentickeyboard.provenance.KeystoreReceiptSigner
 import io.github.daddymean.agentickeyboard.provenance.Origin
 import io.github.daddymean.agentickeyboard.provenance.OriginLedger
 import io.github.daddymean.agentickeyboard.provenance.ProvenanceInputConnection
+import io.github.daddymean.agentickeyboard.provenance.ReceiptIssuer
 import io.github.daddymean.agentickeyboard.provenance.withOrigin
 import io.github.daddymean.agentickeyboard.ui.AgenticKeyboardLayout
 import io.github.daddymean.agentickeyboard.ui.ConversationContextPreview
@@ -143,6 +145,8 @@ class AgenticKeyboardService : InputMethodService(), LifecycleOwner, ViewModelSt
     private val twinSession = TwinCaptureSession()
     /** Proof of Thought slice 1: memory-only origin of each character; inactive unless enabled. */
     private val originLedger = OriginLedger()
+    /** Proof of Thought slice 2: signs receipts with a per-app Keystore key (created on first use). */
+    private val receiptIssuer by lazy { ReceiptIssuer(KeystoreReceiptSigner()) }
     private lateinit var twinPrefs: TwinPreferences
     private val clipboardHistoryEnabled = MutableStateFlow(false)
     private val clipboardHistoryPaused = MutableStateFlow(false)
@@ -332,7 +336,9 @@ class AgenticKeyboardService : InputMethodService(), LifecycleOwner, ViewModelSt
                                 inputConnectionProvider = { trackedInputConnection(serveCachedReads = true) },
                                 freshTextBeforeCursor = { n -> currentInputConnection?.getTextBeforeCursor(n, 0) },
                                 navigationBarInset = navigationBarInset,
-                                onOpenSettings = { openKeyboardSettings() }
+                                onOpenSettings = { openKeyboardSettings() },
+                                onReceipt = { done -> issueReceipt(done) },
+                                onKeyCard = { done -> copyKeyCard(done) }
                             )
                         }
                         capturedContext.pending?.takeIf { !sensitiveField }?.let { pending ->
@@ -929,6 +935,69 @@ class AgenticKeyboardService : InputMethodService(), LifecycleOwner, ViewModelSt
      */
     private fun withProvenance(ic: InputConnection): InputConnection =
         if (originLedger.active) ProvenanceInputConnection(ic, originLedger) else ic
+
+    /**
+     * Proof of Thought: reconcile the ledger with a fresh read of the whole field on the main
+     * thread, sign off it (Keystore key generation can take a second), then copy the token.
+     * Errors report the exception class only.
+     */
+    private fun issueReceipt(done: (String) -> Unit) {
+        if (viewModel.isSensitiveField.value) return done("🔒 No receipts in secure fields.")
+        if (!settings.isProofOfThoughtEnabled) return done("🧾 Turn on Proof of Thought in Settings first.")
+        val app = currentInputEditorInfo?.packageName
+        val prepared = receiptIssuer.prepare(originLedger, readWholeField(), app)
+        serviceScope.launch(Dispatchers.Default) {
+            val message = runCatching { receiptIssuer.sign(prepared) }.fold(
+                onSuccess = { result ->
+                    when (result) {
+                        is ReceiptIssuer.Result.Refused -> "🧾 ${result.reason}"
+                        is ReceiptIssuer.Result.Issued -> {
+                            withContext(Dispatchers.Main) { copyPlain("Proof of Thought receipt", result.token) }
+                            "🧾 Receipt copied · ${ReceiptIssuer.summary(result.shares)}"
+                        }
+                    }
+                },
+                onFailure = { "🧾 Couldn't sign (${it.javaClass.simpleName})." }
+            )
+            withContext(Dispatchers.Main) { done(message) }
+        }
+    }
+
+    /** Proof of Thought: the current app's key card (public key + attestation chain). */
+    private fun copyKeyCard(done: (String) -> Unit) {
+        if (viewModel.isSensitiveField.value) return done("🔒 No receipts in secure fields.")
+        val app = currentInputEditorInfo?.packageName ?: return done("🧾 Unknown app; no key card.")
+        serviceScope.launch(Dispatchers.Default) {
+            val message = runCatching { receiptIssuer.keyCard(app) }.fold(
+                onSuccess = { card ->
+                    withContext(Dispatchers.Main) { copyPlain("Proof of Thought key card", card) }
+                    "🔑 Key card for this app copied. Share it once with whoever checks your receipts."
+                },
+                onFailure = { "🔑 Couldn't read the key (${it.javaClass.simpleName})." }
+            )
+            withContext(Dispatchers.Main) { done(message) }
+        }
+    }
+
+    /**
+     * The whole field, or null when the editor won't give all of it: a receipt never covers
+     * text the keyboard couldn't read (spec §4.3).
+     */
+    private fun readWholeField(): String? {
+        val ic = rawInputConnection() ?: return null
+        val request = ExtractedTextRequest().apply { hintMaxChars = OriginLedger.MAX_CHARS + 1 }
+        val extracted = ic.getExtractedText(request, 0) ?: return null
+        val text = extracted.text?.toString() ?: return null
+        if (extracted.startOffset != 0 || extracted.selectionEnd > text.length) return null
+        return text
+    }
+
+    private fun copyPlain(label: String, text: String) {
+        runCatching {
+            (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                .setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+        }
+    }
 
     /** A new field: record only when Proof of Thought is on and the field is not sensitive. */
     private fun startOriginLedger(info: EditorInfo?) {
