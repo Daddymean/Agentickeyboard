@@ -10,7 +10,9 @@ import java.util.Base64
  *
  * - Payload: canonical JSON (keys sorted, no whitespace, UTF-8, integers and strings only).
  * - Token: `⟦pot1.<b64url payload>.<b64url raw r‖s signature>⟧`, ES256 over the payload bytes.
- * - Text hash: SHA-256 of [normalize]d text, with any receipt tokens removed first.
+ * - Text hash: SHA-256 of the receipt's nonce followed by the [normalize]d text (tokens removed
+ *   first). Salting with the per-receipt nonce keeps identical messages from linking receipts
+ *   across apps or a "new identity", and stops a short message being confirmed by guessing.
  */
 object ReceiptFormat {
 
@@ -36,7 +38,8 @@ object ReceiptFormat {
         return lines.subList(first, last + 1).joinToString("\n")
     }
 
-    fun textHash(text: CharSequence): String = b64url(sha256(normalize(text).toByteArray(Charsets.UTF_8)))
+    fun textHash(nonce: ByteArray, text: CharSequence): String =
+        b64url(sha256(nonce + normalize(text).toByteArray(Charsets.UTF_8)))
 
     /** First 8 bytes of SHA-256 over the public key's X.509 SubjectPublicKeyInfo, as hex. */
     fun keyId(encodedPublicKey: ByteArray): String =

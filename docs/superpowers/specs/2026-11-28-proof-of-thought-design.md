@@ -118,7 +118,7 @@ The payload is canonical JSON: keys sorted, no whitespace, UTF-8, integers and s
 - The share keys are `ty` typed, `sw` swiped, `as` assisted, `ai` AI, `pa` pasted, `in` inserted (any other keyboard insert) and `uw` unwitnessed.
 - `st.rc` (rhythm) is left out when too few keys were typed to say. `st.touch` arrives with slice 4.
 
-- `th` is the SHA-256 of the normalized text (§6.3).
+- `th` is the SHA-256 of the receipt's nonce bytes followed by the normalized text (§6.3). Salting with the nonce, which is in the payload, means identical messages don't link receipts across apps or a New identity, and a short message can't be confirmed by guessing (second review on #250).
 - Shares are integer percentages of final characters, rounded so they sum to 100.
 - `t` is the date by default. Minute precision is an opt-in setting, because exact times reveal when someone was typing.
 - `kid` is the first 8 bytes of SHA-256(public key).
@@ -154,6 +154,7 @@ Keys are EC P-256 keys from `KeyGenParameterSpec` with `PURPOSE_SIGN`, `setAttes
 - Security level is `StrongBox` or `TrustedEnvironment`. `Software` is rejected.
 - Verified boot is `Verified`. Anything else shows a warning, not a failure.
 - Revocation is checked against Google's attestation status list only when the verifier is online. Offline, it says "revocation not checked".
+- The attestation challenge is a constant derived from the key alias. The chain proves the key's properties, **not** freshness, and the verifier must not present it as a live challenge.
 
 ### 7.3 Linkability
 

@@ -3,10 +3,10 @@ package io.github.daddymean.agentickeyboard.provenance
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.security.keystore.StrongBoxUnavailableException
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
+import java.security.ProviderException
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 
@@ -21,6 +21,7 @@ import java.security.spec.ECGenParameterSpec
  * the model, serial or IMEI. Keystore keys are never part of a backup.
  */
 class KeystoreReceiptSigner : ReceiptSigner {
+    // Calls are serialized so key creation and "new identity" can't interleave mid-call.
 
     private fun keyStore(): KeyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
 
@@ -41,18 +42,22 @@ class KeystoreReceiptSigner : ReceiptSigner {
         try {
             generator.initialize(spec(strongBox = true))
             generator.generateKeyPair()
-        } catch (e: StrongBoxUnavailableException) {
+        } catch (e: ProviderException) {
+            // StrongBoxUnavailableException, or a StrongBox that fails attestation on some devices:
+            // fall back to the TEE rather than fail.
             generator.initialize(spec(strongBox = false))
             generator.generateKeyPair()
         }
     }
 
+    @Synchronized
     override fun publicKey(app: String): ByteArray {
         val alias = alias(app)
         ensureKey(alias)
         return keyStore().getCertificate(alias).publicKey.encoded
     }
 
+    @Synchronized
     override fun sign(app: String, data: ByteArray): ByteArray {
         val alias = alias(app)
         ensureKey(alias)
@@ -64,12 +69,14 @@ class KeystoreReceiptSigner : ReceiptSigner {
         }
     }
 
+    @Synchronized
     override fun attestationChain(app: String): List<ByteArray> {
         val alias = alias(app)
         ensureKey(alias)
         return keyStore().getCertificateChain(alias)?.map { it.encoded }.orEmpty()
     }
 
+    @Synchronized
     override fun rotateAll() {
         val store = keyStore()
         store.aliases().toList().filter { it.startsWith(ALIAS_PREFIX) }.forEach { store.deleteEntry(it) }

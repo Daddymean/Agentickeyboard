@@ -1,6 +1,9 @@
 package io.github.daddymean.agentickeyboard.provenance
 
+import java.security.KeyFactory
 import java.security.SecureRandom
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -41,6 +44,7 @@ class ReceiptIssuer(
             val app: String,
             val shares: Map<String, Int>,
             val stats: Map<String, String>,
+            val nonce: ByteArray,
             val textHash: String,
             val atMillis: Long
         ) : Prepared
@@ -60,11 +64,13 @@ class ReceiptIssuer(
         ledger.reconcile(fieldText)
         if (!ledger.active) return Prepared.Refused(TOO_LONG)
         val now = clock()
+        val nonce = ByteArray(12).also(random::nextBytes)
         return Prepared.Ready(
             app = app,
             shares = ReceiptFormat.shares(ledger.counts()),
             stats = ReceiptFormat.stats(ledger.stats.snapshot(ledger.length, now)),
-            textHash = ReceiptFormat.textHash(fieldText),
+            nonce = nonce,
+            textHash = ReceiptFormat.textHash(nonce, fieldText),
             atMillis = now
         )
     }
@@ -75,12 +81,11 @@ class ReceiptIssuer(
             is Prepared.Refused -> return Result.Refused(prepared.reason)
             is Prepared.Ready -> prepared
         }
-        val nonce = ByteArray(12).also(random::nextBytes)
         val publicKey = signer.publicKey(ready.app)
         val payload = buildMap<String, Any> {
             putAll(ready.shares)
             put("kid", ReceiptFormat.keyId(publicKey))
-            put("n", ReceiptFormat.b64url(nonce))
+            put("n", ReceiptFormat.b64url(ready.nonce))
             put("st", ready.stats)
             put("stats_v", CompositionStats.STATS_VERSION)
             put("t", DAY.format(Instant.ofEpochMilli(ready.atMillis)))
@@ -89,9 +94,19 @@ class ReceiptIssuer(
         }
         val json = ReceiptFormat.canonicalJson(payload)
         val bytes = json.toByteArray(Charsets.UTF_8)
-        val raw = ReceiptFormat.derToRaw(signer.sign(ready.app, bytes))
-        return Result.Issued(ReceiptFormat.token(bytes, raw), ready.shares, json)
+        val der = signer.sign(ready.app, bytes)
+        // A "new identity" between publicKey() and sign() would sign with a key the kid doesn't name.
+        if (!verifies(publicKey, bytes, der)) return Result.Refused("Receipt keys changed while signing; tap 🧾 again.")
+        return Result.Issued(ReceiptFormat.token(bytes, ReceiptFormat.derToRaw(der)), ready.shares, json)
     }
+
+    private fun verifies(publicKey: ByteArray, data: ByteArray, der: ByteArray): Boolean = runCatching {
+        Signature.getInstance("SHA256withECDSA").run {
+            initVerify(KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(publicKey)))
+            update(data)
+            verify(der)
+        }
+    }.getOrDefault(false)
 
     /** [prepare] then [sign], on one thread (tests, and callers that don't mind). */
     fun issue(ledger: OriginLedger, fieldText: CharSequence?, app: String?): Result = sign(prepare(ledger, fieldText, app))
