@@ -11,11 +11,14 @@ import io.github.daddymean.agentickeyboard.db.UserVocabulary
 import io.github.daddymean.agentickeyboard.db.WritingLog
 import io.github.daddymean.agentickeyboard.util.KeyboardSettings
 import io.github.daddymean.agentickeyboard.util.LearnedRuleCleanup
+import io.github.daddymean.agentickeyboard.util.ProsodyExtractor
 import io.github.daddymean.agentickeyboard.util.ProsodyFeatures
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -268,5 +271,22 @@ class KeyboardLearnedDataTest {
         assertEquals(1, data.delete(summary)) // keith's row; the baseline goes too
         assertEquals(null, repo.getProsodyProfile())
         assertEquals(0, data.count(KeyboardStore.TYPING_RHYTHM))
+    }
+
+    @Test
+    fun deletingALearnedWordRemovesItsRhythmAndRebuildsTheBaseline() = runBlocking {
+        val before = repo.getProsodyProfile()!!
+        assertEquals(2, before.wordCount)
+        assertEquals(200.0, before.ikiMeanMs, 1e-9)
+        data.delete(one(KeyboardStore.WORDS, "hello"))
+        assertNull(repo.getWord("hello"))
+        assertNull(repo.getWordProsody("hello"))
+        assertNotNull(repo.getWord("keith"))
+        assertNotNull(repo.getWordProsody("keith"))
+        val profile = repo.getProsodyProfile()!!
+        assertEquals(1, profile.wordCount)
+        assertEquals(220.0, profile.ikiMeanMs, 1e-9)
+        assertEquals(0, ProsodyExtractor.decodeHistogram(profile.ikiHistogram)[ProsodyExtractor.ikiBin(180.0)])
+        assertEquals(1, ProsodyExtractor.decodeHistogram(profile.ikiHistogram)[ProsodyExtractor.ikiBin(220.0)])
     }
 }

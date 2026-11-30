@@ -128,21 +128,36 @@ class WordProsodyRepositoryTest {
     }
 
     @Test
-    fun `time-based expiry drops stale rows and rebuilds the baseline from what remains`() = runBlocking {
-        val now = 1_700_000_000_000L
-        val day = 86_400_000L
-        repo.recordWordProsody("hello", features(100.0), now = now - 40 * day)
-        repo.recordWordProsody("world", features(180.0), now = now - 2 * day)
+    fun `clearing vocabulary drops every rhythm row and the baseline`() = runBlocking {
+        repo.recordWordUsage("hello")
+        repo.recordWordUsage("world")
+        repo.recordWordProsody("hello", features(100.0), now = 1)
+        repo.recordWordProsody("world", features(180.0), now = 2)
+        assertEquals(2, db.wordProsodyDao().count())
+        assertNotNull(repo.getProsodyProfile())
+        repo.clearVocabulary()
+        assertNull(repo.getWord("hello"))
+        assertNull(repo.getWord("world"))
+        assertEquals(0, db.wordProsodyDao().count())
+        assertNull(repo.getProsodyProfile())
+    }
+
+    @Test
+    fun `deleting one word's rhythm rebuilds the baseline from what remains`() = runBlocking {
+        repo.recordWordUsage("hello")
+        repo.recordWordUsage("world")
+        repo.recordWordProsody("hello", features(100.0), now = 1)
+        repo.recordWordProsody("world", features(180.0), now = 2)
         val before = repo.getProsodyProfile()!!
         assertEquals(2, before.wordCount)
         assertEquals(140.0, before.ikiMeanMs, 1e-9)
-        assertEquals(1, repo.pruneProsodyOlderThan(now - 30 * day))
+        repo.deleteProsodyForWord("hello")
         assertNull(repo.getWordProsody("hello"))
         assertNotNull(repo.getWordProsody("world"))
+        assertNotNull(repo.getWord("hello")) // the learned word itself stays on this path
         val profile = repo.getProsodyProfile()!!
         assertEquals(1, profile.wordCount)
         assertEquals(180.0, profile.ikiMeanMs, 1e-9)
-        // The expired 100 ms sample is not in the rebuilt histogram.
         assertEquals(0, ProsodyExtractor.decodeHistogram(profile.ikiHistogram)[ProsodyExtractor.ikiBin(100.0)])
         assertEquals(1, ProsodyExtractor.decodeHistogram(profile.ikiHistogram)[ProsodyExtractor.ikiBin(180.0)])
     }
@@ -211,12 +226,4 @@ class WordProsodyRepositoryTest {
         assertNull(repo.getProsodyProfile())
     }
 
-    @Test
-    fun `expiry that removes every row also clears the baseline`() = runBlocking {
-        val now = 1_700_000_000_000L
-        repo.recordWordProsody("hello", features(100.0), now = now - 40 * 86_400_000L)
-        assertEquals(1, repo.pruneProsodyOlderThan(now))
-        assertEquals(0, db.wordProsodyDao().count())
-        assertNull(repo.getProsodyProfile())
-    }
 }

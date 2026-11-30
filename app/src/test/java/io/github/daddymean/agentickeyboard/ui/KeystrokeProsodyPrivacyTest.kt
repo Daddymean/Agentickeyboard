@@ -248,7 +248,7 @@ class KeystrokeProsodyPrivacyTest {
     }
 
     @Test
-    fun `startup prunes rhythm older than the log retention window`() {
+    fun `startup and log-retention changes leave rhythm older than the writing-log window`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = KeyboardSettings(context)
         settings.logRetentionDays = 30
@@ -260,12 +260,21 @@ class KeystrokeProsodyPrivacyTest {
             lastCorrectionMs = -1, durationMs = 600, ikiBinCounts = List(16) { 0 },
         )
         runBlocking {
-            KeyboardRepository(db).recordWordProsody("stale", features, now = now - 40 * day)
-            KeyboardRepository(db).recordWordProsody("fresh", features, now = now - 2 * day)
+            val repo = KeyboardRepository(db)
+            repo.recordWordUsage("stale")
+            repo.recordWordUsage("fresh")
+            repo.recordWordProsody("stale", features, now = now - 40 * day)
+            repo.recordWordProsody("fresh", features, now = now - 2 * day)
         }
         val started = KeyboardViewModel(KeyboardRepository(db), settings)
         settle()
-        assertNull(runBlocking { KeyboardRepository(db).getWordProsody("stale") })
+        // Keith: rhythm lives as long as the learned word, not the log window.
+        assertNotNull(runBlocking { KeyboardRepository(db).getWordProsody("stale") })
         assertNotNull(runBlocking { KeyboardRepository(db).getWordProsody("fresh") })
+        started.setLogRetentionDays(7)
+        settle()
+        assertNotNull(runBlocking { KeyboardRepository(db).getWordProsody("stale") })
+        assertNotNull(runBlocking { KeyboardRepository(db).getWordProsody("fresh") })
+        assertNotNull(runBlocking { KeyboardRepository(db).getWord("stale") })
     }
 }

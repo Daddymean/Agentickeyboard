@@ -26,7 +26,7 @@ enum class KeyboardStore(val title: String, val what: String) {
     APP_STYLES("Style per app", "The writing style you picked in each app, remembered for next time."),
     CLIPBOARD("Clipboard history", "Clips the keyboard kept after you turned clipboard history on, pinned ones too. A deleted clip that's still on your clipboard isn't saved again; only a new copy is."),
     TOUCH_CALIBRATION("Touch calibration", "How far from each key's centre you tend to tap, per letter. No text."),
-    TYPING_RHYTHM("Typing rhythm", "How quickly you type each learned word, including pauses and how often you backspace. No deleted letters are kept. Deleting a learned word deletes its rhythm too.")
+    TYPING_RHYTHM("Typing rhythm", "How quickly you type each learned word, including pauses and how often you backspace. No deleted letters are kept. Kept as long as the learned word exists; deleting a learned word deletes its rhythm too.")
 }
 
 /** One entry on the screen. [key] identifies it for delete; [text] is shown, never logged. */

@@ -436,9 +436,9 @@ class KeyboardViewModel(
             repository.allAppPersonas.collect { rows -> dropDeletedActivePersona(rows) }
         }
 
-        // Data retention: expire old writing logs and typing rhythm (biometric).
-        // Rhythm follows the same setLogRetentionDays value; Keith may pick a
-        // different policy later. Default is 30 days when unset.
+        // Data retention: expire old writing logs. Typing rhythm is kept as
+        // long as the learned word exists (Keith, 29 Nov 2026) and is not
+        // pruned on this timer.
         viewModelScope.launch { pruneExpiredPersonalData() }
     }
 
@@ -884,23 +884,22 @@ class KeyboardViewModel(
     fun getLogRetentionDays(): Int = settings?.logRetentionDays ?: 30
 
     /**
-     * Drops writing logs and typing-rhythm rows older than [getLogRetentionDays].
-     * No-op when days is 0 (keep forever). Also called on startup and, at most
-     * once an hour, when a new editor is started.
+     * Drops writing logs older than [getLogRetentionDays]. No-op when days is 0
+     * (keep forever). Also called on startup and, at most once an hour, when a
+     * new editor is started. Does not touch typing rhythm.
      */
-    private var lastProsodyPruneElapsedMs = 0L
+    private var lastLogPruneElapsedMs = 0L
     private suspend fun pruneExpiredPersonalData() {
         val days = settings?.logRetentionDays ?: 30
         if (days <= 0) return
         val cutoff = System.currentTimeMillis() - days * DAY_MS
         repository.deleteLogsOlderThan(cutoff)
-        repository.pruneProsodyOlderThan(cutoff)
-        lastProsodyPruneElapsedMs = android.os.SystemClock.elapsedRealtime()
+        lastLogPruneElapsedMs = android.os.SystemClock.elapsedRealtime()
     }
 
     private fun maybePruneExpiredPersonalData() {
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastProsodyPruneElapsedMs < 3_600_000L) return
+        if (now - lastLogPruneElapsedMs < 3_600_000L) return
         viewModelScope.launch { pruneExpiredPersonalData() }
     }
 

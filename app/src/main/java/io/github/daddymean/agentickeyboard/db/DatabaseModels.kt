@@ -245,8 +245,8 @@ data class ProsodyProfile(
         }
 
         /**
-         * Rebuilds the baseline from the per-word rows that still exist, so a prune
-         * or cap eviction cannot leave expired samples in the aggregate. Histograms
+         * Rebuilds the baseline from the per-word rows that still exist, so a
+         * word delete or cap eviction cannot leave dropped samples in the aggregate. Histograms
          * are approximated by placing each word's [WordProsody.sampleCount] into the
          * bin of its stored mean (interval-level bins are not kept on the row).
          * Returns null when nothing remains.
@@ -594,10 +594,6 @@ interface WordProsodyDao {
     /** Drops the [n] least recently updated rows (keeps the table under its cap). */
     @Query("DELETE FROM word_prosody WHERE word IN (SELECT word FROM word_prosody ORDER BY updatedAt ASC, word ASC LIMIT :n)")
     suspend fun deleteOldest(n: Int): Int
-
-    /** Drops per-word rows whose last sample is older than [cutoff] (epoch millis). */
-    @Query("DELETE FROM word_prosody WHERE updatedAt < :cutoff")
-    suspend fun deleteOlderThan(cutoff: Long): Int
 }
 
 @Dao
@@ -1133,8 +1129,8 @@ internal fun shouldAttemptFallbackRetry(
 
 /**
  * Rebuilds [prosody_profile] from the `word_prosody` rows that still exist, or
- * clears it when none remain. Call inside a transaction after a prune, cap
- * eviction, or per-word delete so expired samples cannot linger in the baseline.
+ * clears it when none remain. Call inside a transaction after a per-word delete
+ * or cap eviction so dropped samples cannot linger in the baseline.
  */
 internal suspend fun refreshProsodyBaseline(db: AppDatabase, now: Long = System.currentTimeMillis()) {
     val remaining = db.wordProsodyDao().getAll()
@@ -1446,26 +1442,21 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
         }
     }
 
-    /**
-     * Drops per-word rhythm last updated before [cutoff] and rebuilds the baseline
-     * from the rows that remain (or clears it when none do), so expired samples
-     * do not linger in the aggregate. Returns how many per-word rows were removed.
-     */
-    suspend fun pruneProsodyOlderThan(cutoff: Long): Int {
-        val d = db
-        return d.withTransaction {
-            val n = d.wordProsodyDao().deleteOlderThan(cutoff)
-            if (n > 0) refreshProsodyBaseline(d)
-            n
-        }
-    }
-
     suspend fun getWord(word: String): UserVocabulary? {
         return db.userVocabularyDao().getWord(word)
     }
 
+    /**
+     * Forgets every learned word. Rhythm lives only as long as the word, so this
+     * also wipes `word_prosody` and `prosody_profile` in the same transaction.
+     * Mutex-free: may already be running inside the passport import transaction.
+     */
     suspend fun clearVocabulary() {
-        db.userVocabularyDao().clearAll()
+        val d = db
+        d.withTransaction {
+            d.userVocabularyDao().clearAll()
+            clearProsodyInTransaction()
+        }
     }
 
     // --- Batch writes for imports ---
