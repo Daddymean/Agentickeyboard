@@ -109,13 +109,16 @@ For key taps, the keyboard tracks the spread of `MotionEvent` contact size, pres
 
 ### 6.1 Payload
 
-The payload is canonical JSON: keys sorted, no whitespace, UTF-8, integers only. It uses no new dependencies.
+The payload is canonical JSON: keys sorted, no whitespace, UTF-8, integers and strings only. It uses no new dependencies. Built in slice 2 (`ReceiptFormat`, `ReceiptIssuer`).
 
 ```json
-{"ai":13,"as":0,"kid":"3f9a…(16 hex)","n":"<96-bit nonce, b64url>","pa":0,"st":{"lp":"mid","nl":"high","rc":"high","rv":"high","sm":"low","touch":"natural"},"stats_v":1,"sw":6,"t":"2026-11-28","th":"<SHA-256 b64url>","ty":81,"uw":0,"v":1}
+{"ai":13,"as":0,"in":0,"kid":"3f9a…(16 hex)","n":"<96-bit nonce, b64url>","pa":0,"st":{"lp":"mid","nl":"high","rc":"high","rv":"high","sm":"low"},"stats_v":1,"sw":6,"t":"2026-11-28","th":"<SHA-256 b64url>","ty":81,"uw":0,"v":1}
 ```
 
-- `th` is the SHA-256 of the normalized text (§6.3).
+- The share keys are `ty` typed, `sw` swiped, `as` assisted, `ai` AI, `pa` pasted, `in` inserted (any other keyboard insert) and `uw` unwitnessed.
+- `st.rc` (rhythm) is left out when too few keys were typed to say. `st.touch` arrives with slice 4.
+
+- `th` is the SHA-256 of the receipt's nonce bytes followed by the normalized text (§6.3). Salting with the nonce, which is in the payload, means identical messages don't link receipts across apps or a New identity, and a short message can't be confirmed by guessing (second review on #250).
 - Shares are integer percentages of final characters, rounded so they sum to 100.
 - `t` is the date by default. Minute precision is an opt-in setting, because exact times reveal when someone was typing.
 - `kid` is the first 8 bytes of SHA-256(public key).
@@ -147,22 +150,28 @@ Keys are EC P-256 keys from `KeyGenParameterSpec` with `PURPOSE_SIGN`, `setAttes
 ### 7.2 What the verifier pins
 
 - The chain ends at a published Google hardware attestation root.
-- `attestationApplicationId` is `io.github.daddymean.agentickeyboard` with the **release** signing-cert digest. Debug or other signatures show "debug or unknown build: not trustworthy".
+- `attestationApplicationId` is `io.github.daddymean.agentickeyboard` with a signing-cert digest listed in `tools/proof-of-thought/trusted-builds.json`. **Decided 2026-11-30:** CI builds release unsigned today, so the list starts empty. The committed `debug.keystore` is public, so its digest is listed as untrusted by name. Any other signature shows "debug or unknown build: not trustworthy". A signed release adds its digest in the same PR as the signing change.
 - Security level is `StrongBox` or `TrustedEnvironment`. `Software` is rejected.
 - Verified boot is `Verified`. Anything else shows a warning, not a failure.
 - Revocation is checked against Google's attestation status list only when the verifier is online. Offline, it says "revocation not checked".
+- The attestation challenge is a constant derived from the key alias. The chain proves the key's properties, **not** freshness, and the verifier must not present it as a live challenge.
 
 ### 7.3 Linkability
 
-One long-lived key would link every receipt a person ever shares, and that is a tracking risk. Recommendation: **one key per destination app** (keyed by editor package), plus a "new identity" button that rotates them. Linkability within one app is usually what people want there (reputation in a community). Linking across apps is opt-in. This is open question Q2.
+One long-lived key would link every receipt a person ever shares, and that is a tracking risk. **Decided (2026-11-30): one key per destination app**, plus a "new identity" button that rotates them all. Linkability within one app is usually what people want there (reputation in a community). Linking across apps is opt-in. Key aliases are `pot1_` plus a hash of the package name, so the Keystore's alias list doesn't spell out which apps were used.
 
 ## 8. User experience
 
 - The feature is **off by default**: Settings → Proof of Thought.
-- When it's on, a 🧾 action appears in the command row. Tapping it reconciles the field (§4.3) and shows the origin mix with two choices: **Append receipt** (inserts the token at the end of the field, visible) or **Copy receipt**. The keyboard never adds a receipt without that tap.
+- When it's on, a **🧾 Receipt** action appears in the AI tools row. (The slim toolbar has no room in its height budget.)
+  - **Tap**: reconciles the field (§4.3), signs, copies the token, and shows the mix ("81% human-input · 13% AI · 6% unwitnessed").
+  - **Long-press**: copies this app's key card.
+  - The keyboard never inserts a receipt into the field itself. The user pastes it where they want it, so nothing is ever added without their own action.
+- The headline is **human-input = typed + swiped**. Assisted text is shown on its own and never in the headline (decided 2026-11-30).
 - Sensitive fields (`EditorPrivacy.isSensitiveEditor`, which covers passwords, incognito, OTP, card and ID fields) get no 🧾 action, and the ledger doesn't run there at all.
 - The Trust Prism banner gets no new state. Receipts are a separate, explicit action.
-- The companion app gets a **Key card** screen: share, rotate, and an explanation of what the chain reveals.
+- Companion app, Settings → Proof of Thought: the toggle, a description of what is recorded, and **New identity**, which replaces all receipt keys. The key card is copied from the keyboard (long-press 🧾), per app.
+- Signing runs off the main thread, because Keystore key generation can take about a second on first use. The ledger is read and reconciled on the main thread first.
 
 ## 9. Verifier
 
@@ -182,7 +191,7 @@ One long-lived key would link every receipt a person ever shares, and that is a 
 ## 11. Slices (one PR each)
 
 1. **Origin ledger and composition counters** (built). Pure Kotlin, wired into the service behind an off-by-default flag. No crypto, nothing persisted. HOLD, because it touches the input-connection path next to the twin wrapper. The debug overlay of the live mix moves to slice 2, which adds the settings toggle that makes it reachable.
-2. **Receipt, keys and UI.** Keystore attestation, signing, the 🧾 action, the key card screen and the settings toggle. HOLD, second reviewer (crypto).
+2. **Receipt, keys and UI** (built). Keystore attestation, signing, the 🧾 action (tap: receipt, long-press: key card), the settings toggle and New identity. HOLD, second reviewer (crypto). The debug overlay was dropped: the 🧾 result line shows the same mix.
 3. **Verifier.** Python CLI, static HTML and cross-verified golden vectors. Normal review (off-device tooling, no app data).
 4. **Touch-authenticity signal and stats tuning.** Recalibrate bucket thresholds against Keith's own on-device runs (counts only, kept on the phone).
 
@@ -197,12 +206,14 @@ One long-lived key would link every receipt a person ever shares, and that is a 
 | Open-source dependencies only | App: platform APIs only. Verifier: `cryptography` (Apache-2.0/BSD) |
 | Twin isolation | The ledger never feeds the twin. The twin's tracked connection is not modified |
 
-## 13. Open questions for Keith
+## 13. Decisions (2026-11-30)
 
-1. **Go or no-go**, and whether it ships in the keyboard's main flavor or behind a lab flag first.
-2. **Key scope**: one key per app with rotation (recommended), one global key, or a fresh key per receipt (unlinkable, but every message needs its own 3–5 KB key card).
-3. **Swiped and assisted text**: should they count toward a single headline "human" share? The proposal reports them separately and the verifier shows `typed + swiped` as "human-input".
-4. **Release signing digest**: the verifier must pin it. Keith decides whether it goes into the repo; it's a public fingerprint, not a secret.
+Keith left these to the agent. They are recorded in `docs/DECISIONS.md`.
+
+1. **Go.** It ships in the main flavor behind the settings toggle, off by default.
+2. **Key scope: one key per destination app**, plus New identity (§7.3).
+3. **Human-input = typed + swiped.** Assisted is reported on its own and never in the headline (§8).
+4. **Release digest:** `trusted-builds.json`, starting empty because there's no signed release yet. The public debug key is listed as untrusted (§7.2).
 
 ## 14. Rejected alternatives
 

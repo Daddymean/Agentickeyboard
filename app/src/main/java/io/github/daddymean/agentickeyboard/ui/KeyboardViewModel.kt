@@ -604,6 +604,10 @@ class KeyboardViewModel(
     fun isHaggleModeEnabled(): Boolean = settings?.isHaggleModeEnabled ?: false
     fun setHaggleModeEnabled(on: Boolean) { settings?.isHaggleModeEnabled = on }
 
+    /** Proof of Thought: origin ledger + signed receipts (off by default; never in sensitive fields). */
+    fun isProofOfThoughtEnabled(): Boolean = settings?.isProofOfThoughtEnabled ?: false
+    fun setProofOfThoughtEnabled(on: Boolean) { settings?.isProofOfThoughtEnabled = on }
+
     /** Imports a Flip median cache; returns how many items were accepted. */
     fun importHaggleCache(json: String): Int {
         val comps = io.github.daddymean.agentickeyboard.util.HaggleAdvisor.parseCache(json)
