@@ -8,6 +8,7 @@ import io.github.daddymean.agentickeyboard.db.refreshProsodyBaseline
 import io.github.daddymean.agentickeyboard.util.ClipboardCutoff
 import io.github.daddymean.agentickeyboard.util.KeyboardSettings
 import io.github.daddymean.agentickeyboard.util.LearnedRuleCleanup
+import io.github.daddymean.agentickeyboard.diagnostics.DiagnosticsStore
 import io.github.daddymean.agentickeyboard.util.TouchCalibration
 import java.text.DateFormat
 import java.util.Date
@@ -49,7 +50,8 @@ data class KeyboardEntry(val store: KeyboardStore, val key: String, val text: St
 class KeyboardLearnedData(
     private val db: AppDatabase,
     private val settings: KeyboardSettings,
-    private val cleanupPrefs: SharedPreferences
+    private val cleanupPrefs: SharedPreferences,
+    private val diagnostics: DiagnosticsStore? = null
 ) {
     suspend fun counts(): Map<KeyboardStore, Int> = KeyboardStore.values().associateWith { count(it) }
 
@@ -209,6 +211,7 @@ class KeyboardLearnedData(
         val room = secureTx { KeyboardStore.values().filter { it.inRoom }.map { clearNoScrub(it, inTx = true) } }
         val other = KeyboardStore.values().filter { !it.inRoom }.map { clearNoScrub(it) }
         if (room.any { m -> m.values.any { it > 0 } }) scrubWal()
+        diagnostics?.clear()
         val total = (room + other).flatMap { it.entries }.groupBy({ it.key }, { it.value }).mapValues { it.value.sum() }
         return KeyboardStore.values().associateWith { total[it] ?: 0 }
     }

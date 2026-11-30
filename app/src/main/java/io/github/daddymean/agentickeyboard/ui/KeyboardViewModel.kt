@@ -97,11 +97,17 @@ class KeyboardViewModel(
             "on", "with", "as", "at", "by", "an", "be", "this", "are", "from"
         )
         private const val DAY_MS = 86_400_000L
+        /**
+         * In-memory writing-log window for persona matching and VoiceMatch.
+         * VoiceMatch reads 30 non-"Corrected" samples; 64 leaves headroom for
+         * those rows without loading the full retention window at IME start.
+         */
+        const val RECENT_LOG_LIMIT = 64
     }
 
     // Shortcuts and logs from local Room DB.
-    // NOTE: shortcuts, logs, topVocabulary, and learnedCorrections are read
-    // imperatively (.value) from event handlers (word commit, AI context,
+    // NOTE: shortcuts, recentLogs, topVocabulary, and learnedCorrections are
+    // read imperatively (.value) from event handlers (word commit, AI context,
     // persona-from-history). The keyboard UI never collects most of them, so
     // under WhileSubscribed their upstream never started and .value stayed an
     // empty list forever — shortcut expansion, learned-correction replacement,
@@ -111,8 +117,15 @@ class KeyboardViewModel(
     val shortcuts: StateFlow<List<ShortcutTemplate>> = repository.allShortcuts
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val logs: StateFlow<List<WritingLog>> = repository.allLogs
+    // IME persona / VoiceMatch only need a recent window. Loading the full
+    // writing_logs table Eagerly at process start held every retained row in
+    // the IME heap (default 30-day retention, unbounded query).
+    val recentLogs: StateFlow<List<WritingLog>> = repository.recentLogs(RECENT_LOG_LIMIT)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    // Full history is for the Style Hub / export UI, which collects it.
+    val logs: StateFlow<List<WritingLog>> = repository.allLogs
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // User-defined "/token" commands extending the built-in command palette;
     // collected by the UI, so subscription-scoped sharing is fine here.
@@ -561,7 +574,7 @@ class KeyboardViewModel(
                     vocabulary = topVocabulary.value.take(100).map {
                         VoiceVocabulary(word = it.word, count = it.count)
                     },
-                    samples = logs.value.asSequence()
+                    samples = recentLogs.value.asSequence()
                         .filter { it.sentiment != "Corrected" }
                         .take(30)
                         .map { VoiceSample(text = it.originalText, wordCount = it.wordCount) }
@@ -952,7 +965,7 @@ class KeyboardViewModel(
     fun effectivePersona(): String {
         val personaPref = _userPersonaPreference.value
         if (personaPref != "Match my history") return personaPref
-        return logs.value
+        return recentLogs.value
             .filter { it.sentiment != "Corrected" && it.sentiment.isNotEmpty() }
             .groupBy { it.sentiment }
             .maxByOrNull { it.value.size }?.key ?: "Casual"
