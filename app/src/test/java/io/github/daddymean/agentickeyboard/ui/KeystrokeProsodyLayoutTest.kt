@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
@@ -23,6 +24,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -132,5 +134,32 @@ class KeystrokeProsodyLayoutTest {
         assertEquals(0, KeystrokeTrail.size())
         backspace() // a real delete now
         assertEquals(listOf(KeystrokeTrail.Kind.BACKSPACE), kinds())
+    }
+
+    @Test
+    fun `letter taps do not record rhythm while the StealthInk passphrase is focused`() {
+        showKeyboard()
+        composeTestRule.onNodeWithTag("toggle_ai_tools").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("action_stealth_ink").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        "abc".forEach(::tap)
+        assertEquals(
+            "passphrase capture must not feed the rhythm trail",
+            0,
+            KeystrokeTrail.size(),
+        )
+        assertEquals(
+            "letters must stay in the passphrase buffer, not the editor",
+            "",
+            draft,
+        )
+        // Closing the panel restores rhythm capture on the next editor tap.
+        composeTestRule.onNodeWithTag("action_stealth_ink").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        tap('h')
+        assertEquals(listOf(KeystrokeTrail.Kind.TAP), kinds())
+        assertTrue(draft.lowercase().endsWith("h"))
     }
 }
