@@ -28,6 +28,11 @@ file in the same PR that ships a milestone: move it to **Shipped** with the PR n
 
 ## Shipped
 
+- **Bounded IME writing-log memory**: the keyboard ViewModel no longer
+  loads the entire `writing_logs` table Eagerly at process start. Persona
+  matching and VoiceMatch now read a 64-row recent window; Style Hub / export
+  still collect the full retained history only while that UI is open.
+
 - **(this branch)** — **Companion app Light/Dark theming & Style Hub
   decomposition**: added `CompanionTheme` (`CompanionColors`,
   `LightCompanionColors`, `DarkCompanionColors`, `LocalCompanionColors`,

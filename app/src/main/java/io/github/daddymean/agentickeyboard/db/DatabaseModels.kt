@@ -21,6 +21,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import io.github.daddymean.agentickeyboard.util.ClipboardHistoryLimits
 import io.github.daddymean.agentickeyboard.util.ClipboardHistoryPruner
 import io.github.daddymean.agentickeyboard.util.ClipboardRetentionRecord
+import io.github.daddymean.agentickeyboard.util.ProsodyExtractor
+import io.github.daddymean.agentickeyboard.util.ProsodyFeatures
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
@@ -130,6 +132,118 @@ data class ClipboardHistoryItem(
     val lastUsedAt: Long = 0L
 )
 
+/**
+ * LAB-015 keystroke prosody: running typing-rhythm stats for one learned word
+ * (same key as `user_vocabulary.word`). Timing and counts only: no keystream, no key
+ * identities, no deleted letters. Deleting the learned word deletes this row.
+ * `pauseBeforeEmaMs` and `lastCorrectionEmaMs` are -1 until a value is known.
+ */
+@Entity(tableName = "word_prosody", indices = [Index("updatedAt")])
+data class WordProsody(
+    @PrimaryKey val word: String,
+    val sampleCount: Int,
+    val ikiMeanMs: Double,
+    val ikiM2: Double,
+    val ikiMedianEmaMs: Double,
+    val pauseBeforeEmaMs: Double,
+    val burstShareEma: Double,
+    val hesitateShareEma: Double,
+    val backspacesPerWordEma: Double,
+    val lastCorrectionEmaMs: Double,
+    val updatedAt: Long,
+) {
+    companion object {
+        /** Folds one committed word's [f] into [existing] (Welford for the mean, EMA for the rest). */
+        fun merge(existing: WordProsody?, word: String, f: ProsodyFeatures, now: Long): WordProsody {
+            val first = existing == null
+            val count = (existing?.sampleCount ?: 0) + 1
+            val (mean, m2) = if (first) f.ikiMeanMs to f.ikiM2.coerceAtLeast(0.0)
+            else ProsodyExtractor.welford(existing!!.ikiMeanMs, existing.ikiM2, count.toLong(), f.ikiMeanMs)
+            val pause = when {
+                f.pauseBeforeMs < 0 -> existing?.pauseBeforeEmaMs ?: -1.0
+                existing == null || existing.pauseBeforeEmaMs < 0 -> f.pauseBeforeMs.toDouble()
+                else -> ProsodyExtractor.ema(existing.pauseBeforeEmaMs, f.pauseBeforeMs.toDouble(), false)
+            }
+            val lastCorrection = when {
+                f.lastCorrectionMs < 0 -> existing?.lastCorrectionEmaMs ?: -1.0
+                existing == null || existing.lastCorrectionEmaMs < 0 -> f.lastCorrectionMs.toDouble()
+                else -> ProsodyExtractor.ema(existing.lastCorrectionEmaMs, f.lastCorrectionMs.toDouble(), false)
+            }
+            return WordProsody(
+                word = word,
+                sampleCount = count,
+                ikiMeanMs = mean,
+                ikiM2 = m2,
+                ikiMedianEmaMs = ProsodyExtractor.ema(existing?.ikiMedianEmaMs ?: 0.0, f.ikiMedianMs, first),
+                pauseBeforeEmaMs = pause,
+                burstShareEma = ProsodyExtractor.ema(existing?.burstShareEma ?: 0.0, f.burstShare, first),
+                hesitateShareEma = ProsodyExtractor.ema(existing?.hesitateShareEma ?: 0.0, f.hesitateShare, first),
+                backspacesPerWordEma = ProsodyExtractor.ema(existing?.backspacesPerWordEma ?: 0.0, f.backspaces.toDouble(), first),
+                lastCorrectionEmaMs = lastCorrection,
+                updatedAt = now,
+            )
+        }
+    }
+}
+
+/**
+ * LAB-015: the single-row (`id = 0`) personal typing baseline: Welford stats over per-word
+ * mean IKI and pause, EMAs of the shares, and two 16-bin histograms used for playback
+ * sampling. The pause Welford count is the sum of [pauseHistogram] (one bin per known pause).
+ */
+@Entity(tableName = "prosody_profile")
+data class ProsodyProfile(
+    @PrimaryKey val id: Int = 0,
+    val wordCount: Int = 0,
+    val ikiHistogram: String = ProsodyExtractor.emptyHistogram(),
+    val pauseHistogram: String = ProsodyExtractor.emptyHistogram(),
+    val ikiMeanMs: Double = 0.0,
+    val ikiM2: Double = 0.0,
+    val pauseMeanMs: Double = 0.0,
+    val pauseM2: Double = 0.0,
+    val burstShare: Double = 0.0,
+    val hesitateShare: Double = 0.0,
+    val backspacesPerWord: Double = 0.0,
+    val updatedAt: Long = 0L,
+) {
+    /** Number of words whose pause-before was known (sum of the pause histogram). */
+    val pauseCount: Long get() = ProsodyExtractor.decodeHistogram(pauseHistogram).sumOf { it.toLong() }
+
+    companion object {
+        fun merge(existing: ProsodyProfile?, f: ProsodyFeatures, now: Long): ProsodyProfile {
+            val base = existing ?: ProsodyProfile()
+            val first = base.wordCount == 0
+            val count = base.wordCount + 1
+            val (ikiMean, ikiM2) = ProsodyExtractor.welford(base.ikiMeanMs, base.ikiM2, count.toLong(), f.ikiMeanMs)
+            val iki = ProsodyExtractor.decodeHistogram(base.ikiHistogram)
+            f.ikiBinCounts.forEachIndexed { i, c -> if (i < ProsodyExtractor.BINS && c > 0) ProsodyExtractor.addSaturating(iki, i, c) }
+            val pauses = ProsodyExtractor.decodeHistogram(base.pauseHistogram)
+            var pauseMean = base.pauseMeanMs
+            var pauseM2 = base.pauseM2
+            if (f.pauseBeforeMs >= 0) {
+                val pauseCount = pauses.sumOf { it.toLong() } + 1
+                val (m, v) = ProsodyExtractor.welford(pauseMean, pauseM2, pauseCount, f.pauseBeforeMs.toDouble())
+                pauseMean = m; pauseM2 = v
+                ProsodyExtractor.addSaturating(pauses, ProsodyExtractor.pauseBin(f.pauseBeforeMs.toDouble()))
+            }
+            return base.copy(
+                id = 0,
+                wordCount = count,
+                ikiHistogram = ProsodyExtractor.encodeHistogram(iki),
+                pauseHistogram = ProsodyExtractor.encodeHistogram(pauses),
+                ikiMeanMs = ikiMean,
+                ikiM2 = ikiM2,
+                pauseMeanMs = pauseMean,
+                pauseM2 = pauseM2,
+                burstShare = ProsodyExtractor.ema(base.burstShare, f.burstShare, first),
+                hesitateShare = ProsodyExtractor.ema(base.hesitateShare, f.hesitateShare, first),
+                backspacesPerWord = ProsodyExtractor.ema(base.backspacesPerWord, f.backspaces.toDouble(), first),
+                updatedAt = now,
+            )
+        }
+    }
+}
+
 @Dao
 interface ShortcutDao {
     @Query("SELECT * FROM shortcut_templates ORDER BY shortcut ASC")
@@ -174,6 +288,10 @@ interface WritingLogDao {
 
     @Query("SELECT * FROM writing_logs ORDER BY timestamp DESC, id DESC LIMIT :limit")
     suspend fun recent(limit: Int): List<WritingLog>
+
+    /** Bounded window for in-memory IME use (persona + VoiceMatch). Export still uses [getAllLogs]. */
+    @Query("SELECT * FROM writing_logs ORDER BY timestamp DESC, id DESC LIMIT :limit")
+    fun getRecentLogs(limit: Int): Flow<List<WritingLog>>
 
     @Query("DELETE FROM writing_logs WHERE id = :id")
     suspend fun deleteById(id: Int): Int
@@ -397,6 +515,43 @@ interface UserVocabularyDao {
     suspend fun deleteWord(word: String): Int
 }
 
+@Dao
+interface WordProsodyDao {
+    @Query("SELECT * FROM word_prosody WHERE word = :word LIMIT 1")
+    suspend fun get(word: String): WordProsody?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(row: WordProsody)
+
+    @Query("DELETE FROM word_prosody WHERE word = :word")
+    suspend fun delete(word: String): Int
+
+    @Query("DELETE FROM word_prosody")
+    suspend fun clearAll()
+
+    @Query("SELECT * FROM word_prosody ORDER BY sampleCount DESC, word ASC LIMIT :limit")
+    suspend fun top(limit: Int): List<WordProsody>
+
+    @Query("SELECT COUNT(*) FROM word_prosody")
+    suspend fun count(): Int
+
+    /** Drops the [n] least recently updated rows (keeps the table under its cap). */
+    @Query("DELETE FROM word_prosody WHERE word IN (SELECT word FROM word_prosody ORDER BY updatedAt ASC, word ASC LIMIT :n)")
+    suspend fun deleteOldest(n: Int): Int
+}
+
+@Dao
+interface ProsodyProfileDao {
+    @Query("SELECT * FROM prosody_profile WHERE id = 0 LIMIT 1")
+    suspend fun get(): ProsodyProfile?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(profile: ProsodyProfile)
+
+    @Query("DELETE FROM prosody_profile")
+    suspend fun clearAll()
+}
+
 @Database(
     entities = [
         ShortcutTemplate::class,
@@ -407,9 +562,11 @@ interface UserVocabularyDao {
         AppPersona::class,
         CustomCommand::class,
         SavedSnippet::class,
-        ClipboardHistoryItem::class
+        ClipboardHistoryItem::class,
+        WordProsody::class,
+        ProsodyProfile::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -422,6 +579,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun customCommandDao(): CustomCommandDao
     abstract fun savedSnippetDao(): SavedSnippetDao
     abstract fun clipboardHistoryDao(): ClipboardHistoryDao
+    abstract fun wordProsodyDao(): WordProsodyDao
+    abstract fun prosodyProfileDao(): ProsodyProfileDao
 
     companion object {
         @Volatile
@@ -488,6 +647,54 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_clipboard_history_contentHash` ON `clipboard_history` (`contentHash`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_clipboard_history_pinned` ON `clipboard_history` (`pinned`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_clipboard_history_lastSeenAt` ON `clipboard_history` (`lastSeenAt`)")
+            }
+        }
+
+        /**
+         * v9 (LAB-015) adds keystroke-prosody tables: per-word rhythm stats and a one-row
+         * baseline. It only creates tables and an index; no existing row is copied,
+         * rewritten or dropped.
+         */
+        internal val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `word_prosody` (
+                        `word` TEXT NOT NULL,
+                        `sampleCount` INTEGER NOT NULL,
+                        `ikiMeanMs` REAL NOT NULL,
+                        `ikiM2` REAL NOT NULL,
+                        `ikiMedianEmaMs` REAL NOT NULL,
+                        `pauseBeforeEmaMs` REAL NOT NULL,
+                        `burstShareEma` REAL NOT NULL,
+                        `hesitateShareEma` REAL NOT NULL,
+                        `backspacesPerWordEma` REAL NOT NULL,
+                        `lastCorrectionEmaMs` REAL NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`word`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_word_prosody_updatedAt` ON `word_prosody` (`updatedAt`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `prosody_profile` (
+                        `id` INTEGER NOT NULL,
+                        `wordCount` INTEGER NOT NULL,
+                        `ikiHistogram` TEXT NOT NULL,
+                        `pauseHistogram` TEXT NOT NULL,
+                        `ikiMeanMs` REAL NOT NULL,
+                        `ikiM2` REAL NOT NULL,
+                        `pauseMeanMs` REAL NOT NULL,
+                        `pauseM2` REAL NOT NULL,
+                        `burstShare` REAL NOT NULL,
+                        `hesitateShare` REAL NOT NULL,
+                        `backspacesPerWord` REAL NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
             }
         }
 
@@ -664,7 +871,7 @@ abstract class AppDatabase : RoomDatabase() {
             // Learned vocabulary/corrections ARE the product: real migrations
             // from v4 on. Destructive fallback stays only for the pre-v4
             // schemas that shipped before migrations existed.
-            .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+            .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
             .fallbackToDestructiveMigrationFrom(true, 1, 2, 3)
             .addCallback(SECURE_DELETE)
             // KEYBOARD-048: SQLCipher, with a one-time in-place migration of the old
@@ -874,6 +1081,8 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
 
     val allShortcuts: Flow<List<ShortcutTemplate>> get() = switching { it.shortcutDao().getAllShortcuts() }
     val allLogs: Flow<List<WritingLog>> get() = switching { it.writingLogDao().getAllLogs() }
+    fun recentLogs(limit: Int): Flow<List<WritingLog>> =
+        switching { it.writingLogDao().getRecentLogs(limit) }
     val allCorrections: Flow<List<LearnedCorrection>> get() = switching { it.learnedCorrectionDao().getAllCorrections() }
     val topVocabulary: Flow<List<UserVocabulary>> get() = switching { it.userVocabularyDao().getTopVocabulary() }
     fun vocabularyWordsWithMinimumCount(minimumCount: Int): Flow<List<String>> =
@@ -1096,6 +1305,41 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
         }
     }
 
+    // --- LAB-015 keystroke prosody (timing only; see WordProsody) ---
+
+    /**
+     * Folds one typed word's rhythm into its `word_prosody` row and the baseline, in one
+     * transaction. Callers gate on the learning toggle and sensitive fields first.
+     */
+    suspend fun recordWordProsody(word: String, features: ProsodyFeatures, now: Long = System.currentTimeMillis()) {
+        val d = db
+        d.withTransaction {
+            val words = d.wordProsodyDao()
+            words.upsert(WordProsody.merge(words.get(word), word, features, now))
+            val over = words.count() - WORD_PROSODY_CAP
+            if (over > 0) words.deleteOldest(over)
+            val profiles = d.prosodyProfileDao()
+            profiles.upsert(ProsodyProfile.merge(profiles.get(), features, now))
+        }
+    }
+
+    suspend fun getProsodyProfile(): ProsodyProfile? = db.prosodyProfileDao().get()
+
+    suspend fun getWordProsody(word: String): WordProsody? = db.wordProsodyDao().get(word)
+
+    /** Forgets all typing rhythm: every per-word row and the baseline. */
+    suspend fun clearProsody() {
+        val d = db
+        d.withTransaction {
+            d.wordProsodyDao().clearAll()
+            d.prosodyProfileDao().clearAll()
+        }
+    }
+
+    suspend fun deleteProsodyForWord(word: String) {
+        db.wordProsodyDao().delete(word)
+    }
+
     suspend fun getWord(word: String): UserVocabulary? {
         return db.userVocabularyDao().getWord(word)
     }
@@ -1209,8 +1453,11 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
         }
     }
 
-    private companion object {
+    companion object {
         /** Headroom under SQLITE_MAX_VARIABLE_NUMBER (999 before SQLite 3.32 / API 30). */
-        const val MAX_BIND_ARGS = 900
+        private const val MAX_BIND_ARGS = 900
+
+        /** LAB-015: at most this many words keep a rhythm row; the oldest are dropped. */
+        const val WORD_PROSODY_CAP = 2_000
     }
 }

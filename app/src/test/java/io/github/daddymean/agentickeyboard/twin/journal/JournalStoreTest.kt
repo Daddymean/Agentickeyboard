@@ -2,6 +2,8 @@ package io.github.daddymean.agentickeyboard.twin.journal
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import io.github.daddymean.agentickeyboard.diagnostics.CrashRecord
+import io.github.daddymean.agentickeyboard.diagnostics.DiagnosticsStore
 import io.github.daddymean.agentickeyboard.twin.SoftwareTwinCipher
 import io.github.daddymean.agentickeyboard.twin.TwinStore
 import io.github.daddymean.agentickeyboard.twin.TwinVault
@@ -127,7 +129,11 @@ class JournalStoreTest {
         val (audioId, _) = recording()
         store.add(JournalKinds.ANSWER, JSONObject().put("text", secret).put("audio", JSONArray().put(JSONObject().put("file", audioId))), 1)
         val oldKey = cipher.key
-        TwinVault.deleteAll(store, twin)
+        val diagnostics = DiagnosticsStore(File(context.cacheDir, "diagnostics-delete-all-test").also { it.deleteRecursively(); it.mkdirs() })
+        val now = 1_700_000_000_000L
+        diagnostics.recordCrash(CrashRecord(now, "java.lang.RuntimeException", "java.lang.RuntimeException\n", "1.0", "Android 15"))
+        TwinVault.deleteAll(store, twin, diagnostics = diagnostics)
+        assertTrue(diagnostics.listCrashes(nowEpochMs = now).isEmpty())
         assertEquals(1, cipher.destroyed)
         assertTrue(allFiles().map { it.name }.toString(), allFiles().isEmpty())
         assertEquals(0, store.count())

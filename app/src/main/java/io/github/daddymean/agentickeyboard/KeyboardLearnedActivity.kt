@@ -17,6 +17,7 @@ import io.github.daddymean.agentickeyboard.db.KeyboardDbResetResult
 import io.github.daddymean.agentickeyboard.db.KeyboardDbUserStatus
 import io.github.daddymean.agentickeyboard.learned.KeyboardEntry
 import io.github.daddymean.agentickeyboard.learned.KeyboardLearnedData
+import io.github.daddymean.agentickeyboard.diagnostics.DiagnosticsStore
 import io.github.daddymean.agentickeyboard.learned.KeyboardStore
 import io.github.daddymean.agentickeyboard.learned.deletedMessage
 import io.github.daddymean.agentickeyboard.twin.secureTwinWindow
@@ -256,7 +257,8 @@ class KeyboardLearnedActivity : Activity() {
         fun data(context: Context) = KeyboardLearnedData(
             AppDatabase.getDatabase(context),
             KeyboardSettings(context),
-            context.getSharedPreferences(LearnedRuleCleanup.PREFS_NAME, Context.MODE_PRIVATE)
+            context.getSharedPreferences(LearnedRuleCleanup.PREFS_NAME, Context.MODE_PRIVATE),
+            DiagnosticsStore.of(context)
         )
     }
 }

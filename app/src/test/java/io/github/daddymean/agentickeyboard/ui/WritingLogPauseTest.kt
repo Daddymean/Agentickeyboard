@@ -162,7 +162,7 @@ class WritingLogPauseTest {
         assertStayedIdleWithNoLogs()
     }
 
-    private fun logTexts(): Set<String> = vm.logs.value.map { it.originalText }.toSet()
+    private fun logTexts(): Set<String> = vm.recentLogs.value.map { it.originalText }.toSet()
 
     private fun awaitPanel(predicate: (AiPanelState) -> Boolean) {
         val deadline = System.currentTimeMillis() + 5_000
@@ -173,7 +173,7 @@ class WritingLogPauseTest {
             shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(10)
         }
-        // Room's eager logs flow may land just after the panel state.
+        // Room's eager recentLogs flow may land just after the panel state.
         shadowOf(Looper.getMainLooper()).idle()
     }
 

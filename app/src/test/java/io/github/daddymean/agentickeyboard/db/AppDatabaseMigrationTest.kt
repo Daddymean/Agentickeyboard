@@ -77,11 +77,39 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
+    fun migrate8ToCurrentKeepsClipboardAndLearnedData() {
+        createAtVersion(8) { db ->
+            db.execSQL("INSERT INTO user_vocabulary (word, count, lastUsed) VALUES ('fantastic', 4, 123)")
+            db.execSQL("INSERT INTO word_bigrams (firstWord, secondWord, count) VALUES ('good', 'night', 2)")
+            db.execSQL("INSERT INTO learned_corrections (typo, correction, count) VALUES ('teh', 'the', 3)")
+            db.execSQL("INSERT INTO writing_logs (originalText, sentiment, toneScore, wordCount, timestamp) VALUES ('hi there', 'Positive', 0.5, 2, 9)")
+            db.execSQL(
+                "INSERT INTO clipboard_history (content, contentHash, pinned, createdAt, lastSeenAt, lastUsedAt) " +
+                    "VALUES ('copied', 'h1', 1, 1, 2, 3)"
+            )
+        }
+
+        openCurrent { db ->
+            assertEquals("4", db.single("SELECT count FROM user_vocabulary WHERE word = 'fantastic'"))
+            assertEquals("2", db.single("SELECT count FROM word_bigrams WHERE firstWord = 'good'"))
+            assertEquals("the", db.single("SELECT correction FROM learned_corrections WHERE typo = 'teh'"))
+            assertEquals("hi there", db.single("SELECT originalText FROM writing_logs"))
+            assertEquals("copied", db.single("SELECT content FROM clipboard_history WHERE pinned = 1"))
+            // New prosody tables exist and start empty: the migration seeds nothing.
+            assertEquals("0", db.single("SELECT COUNT(*) FROM word_prosody"))
+            assertEquals("0", db.single("SELECT COUNT(*) FROM prosody_profile"))
+        }
+    }
+
+    @Test
     fun currentSchemaFileMatchesTheEntities() {
-        // A fresh v8 database built from 8.json must pass Room's open-time validation
+        // A fresh current database built from its schema JSON must pass Room's open-time validation
         // with no migration at all, i.e. the committed schema is the current one.
         createAtVersion(CURRENT_VERSION) { }
-        openCurrent { db -> assertEquals("0", db.single("SELECT COUNT(*) FROM clipboard_history")) }
+        openCurrent { db ->
+            assertEquals("0", db.single("SELECT COUNT(*) FROM clipboard_history"))
+            assertEquals("0", db.single("SELECT COUNT(*) FROM word_prosody"))
+        }
     }
 
     /** Creates [TEST_DB] the way the app at [version] would have, from its schema JSON. */
@@ -123,7 +151,8 @@ class AppDatabaseMigrationTest {
                 AppDatabase.MIGRATION_4_5,
                 AppDatabase.MIGRATION_5_6,
                 AppDatabase.MIGRATION_6_7,
-                AppDatabase.MIGRATION_7_8
+                AppDatabase.MIGRATION_7_8,
+                AppDatabase.MIGRATION_8_9
             )
             .allowMainThreadQueries()
             .build()
@@ -146,7 +175,7 @@ class AppDatabaseMigrationTest {
 
     private companion object {
         const val TEST_DB = "migration-test.db"
-        const val CURRENT_VERSION = 8
+        const val CURRENT_VERSION = 9
         const val TABLE_NAME = "\${TABLE_NAME}"
         // Gradle runs unit tests with the module directory as the working directory.
         val SCHEMA_DIR = File("schemas/io.github.daddymean.agentickeyboard.db.AppDatabase")

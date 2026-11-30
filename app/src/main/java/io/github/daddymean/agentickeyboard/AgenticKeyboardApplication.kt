@@ -1,8 +1,13 @@
 package io.github.daddymean.agentickeyboard
 
 import android.app.Application
+import android.os.Build
 import android.util.Log
 import io.github.daddymean.agentickeyboard.db.AppDatabase
+import io.github.daddymean.agentickeyboard.diagnostics.CrashHandler
+import io.github.daddymean.agentickeyboard.diagnostics.DiagnosticsStore
+import io.github.daddymean.agentickeyboard.diagnostics.MetricSample
+import io.github.daddymean.agentickeyboard.diagnostics.ProcessHealth
 import io.github.daddymean.agentickeyboard.db.KeyboardRepository
 import io.github.daddymean.agentickeyboard.network.GeminiManager
 import io.github.daddymean.agentickeyboard.util.GeminiKeyStore
@@ -80,6 +85,32 @@ class AgenticKeyboardApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        val appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+        val osVersion = "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})"
+        CrashHandler.install(this, appVersion, osVersion)
+        appScope.launch {
+            runCatching {
+                val store = DiagnosticsStore.of(this@AgenticKeyboardApplication)
+                store.expireCrashes(System.currentTimeMillis())
+                store.recordSessionStart(System.currentTimeMillis(), ProcessHealth.elapsedRealtimeMs())
+                val battery = ProcessHealth.readBattery(this@AgenticKeyboardApplication)
+                val snap = store.snapshot(
+                    System.currentTimeMillis(),
+                    ProcessHealth.elapsedRealtimeMs(),
+                    ProcessHealth.processCpuMs(),
+                    battery
+                )
+                store.addSample(
+                    MetricSample(
+                        timestampEpochMs = System.currentTimeMillis(),
+                        sessionElapsedMs = snap.sessionElapsedMs,
+                        processCpuMs = snap.processCpuMs,
+                        batteryPercent = battery?.percent,
+                        charging = battery?.let { it.status == "charging" || it.plugged != "unplugged" }
+                    )
+                )
+            }
+        }
         // LAB-002: hand GeminiManager a provider instead of forcing the lazy here.
         // Forcing it built MlKitOnDeviceAi and LocalGemmaController on the main
         // thread at every process start (the IME's included), and the latter
