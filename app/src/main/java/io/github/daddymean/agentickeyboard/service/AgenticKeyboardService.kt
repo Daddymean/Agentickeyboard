@@ -51,6 +51,7 @@ import io.github.daddymean.agentickeyboard.provenance.KeystoreReceiptSigner
 import io.github.daddymean.agentickeyboard.provenance.Origin
 import io.github.daddymean.agentickeyboard.provenance.OriginLedger
 import io.github.daddymean.agentickeyboard.provenance.ProvenanceInputConnection
+import io.github.daddymean.agentickeyboard.provenance.ReceiptClip
 import io.github.daddymean.agentickeyboard.provenance.ReceiptIssuer
 import io.github.daddymean.agentickeyboard.provenance.withOrigin
 import io.github.daddymean.agentickeyboard.ui.AgenticKeyboardLayout
@@ -952,7 +953,7 @@ class AgenticKeyboardService : InputMethodService(), LifecycleOwner, ViewModelSt
                     when (result) {
                         is ReceiptIssuer.Result.Refused -> "🧾 ${result.reason}"
                         is ReceiptIssuer.Result.Issued -> {
-                            withContext(Dispatchers.Main) { copyPlain("Proof of Thought receipt", result.token) }
+                            withContext(Dispatchers.Main) { copyClip(ReceiptClip.of(ReceiptClip.RECEIPT_LABEL, result.token)) }
                             "🧾 Receipt copied · ${ReceiptIssuer.summary(result.shares)}"
                         }
                     }
@@ -970,7 +971,7 @@ class AgenticKeyboardService : InputMethodService(), LifecycleOwner, ViewModelSt
         serviceScope.launch(Dispatchers.Default) {
             val message = runCatching { receiptIssuer.keyCard(app) }.fold(
                 onSuccess = { card ->
-                    withContext(Dispatchers.Main) { copyPlain("Proof of Thought key card", card) }
+                    withContext(Dispatchers.Main) { copyClip(ReceiptClip.of(ReceiptClip.KEY_CARD_LABEL, card)) }
                     "🔑 Key card for this app copied. Share it once with whoever checks your receipts."
                 },
                 onFailure = { "🔑 Couldn't read the key (${it.javaClass.simpleName})." }
@@ -992,11 +993,9 @@ class AgenticKeyboardService : InputMethodService(), LifecycleOwner, ViewModelSt
         return text
     }
 
-    private fun copyPlain(label: String, text: String) {
-        runCatching {
-            (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                .setPrimaryClip(android.content.ClipData.newPlainText(label, text))
-        }
+    /** Receipts and key cards are copied flagged sensitive, so no clipboard history keeps them. */
+    private fun copyClip(clip: android.content.ClipData) {
+        runCatching { (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip) }
     }
 
     /** A new field: record only when Proof of Thought is on and the field is not sensitive. */
