@@ -69,6 +69,7 @@ import io.github.daddymean.agentickeyboard.provenance.Origin
 import io.github.daddymean.agentickeyboard.provenance.withOrigin
 import io.github.daddymean.agentickeyboard.util.TapOffset
 import io.github.daddymean.agentickeyboard.util.TapTrail
+import io.github.daddymean.agentickeyboard.util.ProsodyCommitSource
 import io.github.daddymean.agentickeyboard.util.TouchBounds
 import io.github.daddymean.agentickeyboard.util.TouchCalibration
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -490,6 +491,8 @@ fun AgenticKeyboardLayout(
             // Learn the word as it ends up: an auto-fixed typo is not the user's word.
             val fixed = replacement?.takeIf { it.fromLearnedRule || it.fromAutoFix }?.replacement
             viewModel.onWordCommitted(fixed ?: lastWord)
+            // LAB-015: space is the commit, never a TAP in the rhythm.
+            viewModel.onProsodyWordCommitted(fixed ?: lastWord, ProsodyCommitSource.TYPED)
             if (replacement != null && replacement.replacement != lastWord) {
                 var editorUndo: CommittedEditUndo? = null
                 if (inPlaygroundMode) {
@@ -595,6 +598,9 @@ fun AgenticKeyboardLayout(
         }
         viewModel.clearPendingUndo()
         viewModel.clearPendingAiUndo()
+        // LAB-015: only this branch is a real user backspace (the undo restores above are
+        // not rhythm). Timing only: nothing about the deleted character is passed.
+        viewModel.onProsodyBackspace()
         onDelete()
         if (!rewindOffered && hasRewind()) rewindOffered = true
     }
@@ -1472,6 +1478,8 @@ fun AgenticKeyboardLayout(
                                                                     conn.commitSuggestionPick(lastWord, suggestion, chip.sourceWord)
                                                                 }
                                                             }
+                                                            // LAB-015: a chip pick has no key timing; it only ends the trail.
+                                                            viewModel.onProsodyWordCommitted(suggestion, ProsodyCommitSource.SUGGESTION)
                                                             if (chip.quickAnswer) viewModel.onQuickAnswerCommitted()
                                                             else viewModel.onWordCommitted(suggestion)
                                                         }
@@ -2266,6 +2274,8 @@ fun AgenticKeyboardLayout(
                                         if (shiftState == ShiftState.SHIFT) shiftState = ShiftState.OFF
                                         onTypedWord(typedText) // twin: typed (swipe word)
                                         onKeyPress(" ")
+                                        // LAB-015: no per-key timing exists for a swipe; never invent one.
+                                        viewModel.onProsodyWordCommitted(finalWord, ProsodyCommitSource.SWIPE)
                                         viewModel.onWordCommitted(finalWord)
                                         viewModel.recordSwipeWordStat()
                                         gestureAlert = "Swiped: $typedText ✨"
@@ -2402,6 +2412,9 @@ fun AgenticKeyboardLayout(
                                                 )
                                             }
                                             buzz(HapticFeedbackType.TextHandleMove)
+                                            // LAB-015: a timestamp only; the view model applies the learning gate.
+                                            // Skip while the StealthInk passphrase field is capturing (no editor text).
+                                            if (!capturingSecret) viewModel.onProsodyTap()
                                             dispatchKeyChar(if (shiftActive) resolved.uppercaseChar().toString() else resolved.toString()) // twin: single key
                                             if (shiftState == ShiftState.SHIFT) shiftState = ShiftState.OFF
                                         }
@@ -2410,6 +2423,7 @@ fun AgenticKeyboardLayout(
                                 longPressVariants = if (trainingStep == null) variants else emptyList(),
                                 onVariant = { variant ->
                                     buzz(HapticFeedbackType.LongPress)
+                                    if (isLetter && !isNumberMode && !capturingSecret) viewModel.onProsodyTap() // LAB-015: accent letter
                                     dispatchKeyChar(variant) // twin: single key (accent / punctuation variant)
                                     if (shiftState == ShiftState.SHIFT && isLetter) {
                                         shiftState = ShiftState.OFF

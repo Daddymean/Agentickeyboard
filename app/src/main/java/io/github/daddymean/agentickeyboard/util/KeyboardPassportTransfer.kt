@@ -76,6 +76,10 @@ class KeyboardPassportTransfer(
         database.withTransaction {
             if (PassportCategory.VOCABULARY in plan.affectedCategories) {
                 repository.clearVocabulary()
+                // Rhythm is not in the passport (behavioral biometric). Drop it so
+                // replaced vocabulary does not leave orphaned timing rows. Mutex-free
+                // so this outer transaction does not deadlock against a capture write.
+                repository.clearProsodyInTransaction()
                 repository.insertWords(plan.snapshot.vocabulary)
             }
 

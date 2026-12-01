@@ -2,15 +2,22 @@ package io.github.daddymean.agentickeyboard.db
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import io.github.daddymean.agentickeyboard.util.ProsodyExtractor
 import io.github.daddymean.agentickeyboard.util.ProsodyFeatures
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -77,11 +84,16 @@ class WordProsodyRepositoryTest {
     @Test
     fun `table is capped by dropping the oldest rows`() = runBlocking {
         val cap = KeyboardRepository.WORD_PROSODY_CAP
-        for (i in 0..cap) repo.recordWordProsody("w$i", features(100.0), now = i.toLong())
+        repo.recordWordProsody("w0", features(50.0), now = 0)
+        for (i in 1..cap) repo.recordWordProsody("w$i", features(200.0), now = i.toLong())
         assertEquals(cap, db.wordProsodyDao().count())
         assertNull(repo.getWordProsody("w0"))
         assertNotNull(repo.getWordProsody("w$cap"))
-        assertEquals(cap + 1, repo.getProsodyProfile()!!.wordCount)
+        val profile = repo.getProsodyProfile()!!
+        // Rebuilt from the remaining rows: the evicted 50 ms word is gone from the aggregate.
+        assertEquals(cap, profile.wordCount)
+        assertEquals(200.0, profile.ikiMeanMs, 1e-9)
+        assertEquals(0, ProsodyExtractor.decodeHistogram(profile.ikiHistogram)[ProsodyExtractor.ikiBin(50.0)])
     }
 
     @Test
@@ -114,4 +126,104 @@ class WordProsodyRepositoryTest {
         val hist = repo.getProsodyProfile()!!.ikiHistogram
         assertTrue(hist.all { it.isDigit() || it == ',' })
     }
+
+    @Test
+    fun `clearing vocabulary drops every rhythm row and the baseline`() = runBlocking {
+        repo.recordWordUsage("hello")
+        repo.recordWordUsage("world")
+        repo.recordWordProsody("hello", features(100.0), now = 1)
+        repo.recordWordProsody("world", features(180.0), now = 2)
+        assertEquals(2, db.wordProsodyDao().count())
+        assertNotNull(repo.getProsodyProfile())
+        repo.clearVocabulary()
+        assertNull(repo.getWord("hello"))
+        assertNull(repo.getWord("world"))
+        assertEquals(0, db.wordProsodyDao().count())
+        assertNull(repo.getProsodyProfile())
+    }
+
+    @Test
+    fun `deleting one word's rhythm rebuilds the baseline from what remains`() = runBlocking {
+        repo.recordWordUsage("hello")
+        repo.recordWordUsage("world")
+        repo.recordWordProsody("hello", features(100.0), now = 1)
+        repo.recordWordProsody("world", features(180.0), now = 2)
+        val before = repo.getProsodyProfile()!!
+        assertEquals(2, before.wordCount)
+        assertEquals(140.0, before.ikiMeanMs, 1e-9)
+        repo.deleteProsodyForWord("hello")
+        assertNull(repo.getWordProsody("hello"))
+        assertNotNull(repo.getWordProsody("world"))
+        assertNotNull(repo.getWord("hello")) // the learned word itself stays on this path
+        val profile = repo.getProsodyProfile()!!
+        assertEquals(1, profile.wordCount)
+        assertEquals(180.0, profile.ikiMeanMs, 1e-9)
+        assertEquals(0, ProsodyExtractor.decodeHistogram(profile.ikiHistogram)[ProsodyExtractor.ikiBin(100.0)])
+        assertEquals(1, ProsodyExtractor.decodeHistogram(profile.ikiHistogram)[ProsodyExtractor.ikiBin(180.0)])
+    }
+
+    @Test
+    fun `an in-flight capture that started before a wipe writes nothing after it`() = runBlocking {
+        repo.recordWordProsody("hello", features(100.0), now = 1)
+        assertEquals(1, db.wordProsodyDao().count())
+        val staleGeneration = repo.prosodyWipeGeneration
+        val started = CompletableDeferred<Unit>()
+        val proceed = CompletableDeferred<Unit>()
+        val write = async {
+            started.complete(Unit)
+            proceed.await()
+            // The outer gate already passed (captureAllowed stays true) with the
+            // generation snapshotted before clearProsody ran.
+            repo.recordWordProsody(
+                "world", features(120.0), now = 2,
+                captureAllowed = { true },
+                expectedWipeGeneration = staleGeneration,
+            )
+        }
+        started.await()
+        repo.clearProsody()
+        proceed.complete(Unit)
+        write.await()
+        assertEquals(0, db.wordProsodyDao().count())
+        assertNull(repo.getProsodyProfile())
+    }
+
+    @Test
+    fun `a capture overlapping a passport import neither deadlocks nor leaves rhythm`() = runBlocking {
+        repo.recordWordProsody("hello", features(100.0), now = 1)
+        assertEquals(1, db.wordProsodyDao().count())
+        val staleGeneration = repo.prosodyWipeGeneration
+        val importHoldsTx = CompletableDeferred<Unit>()
+        val writeMayStart = CompletableDeferred<Unit>()
+        // Same lock order as KeyboardPassportTransfer.apply() when vocabulary is
+        // replaced: already inside database.withTransaction, then a mutex-free wipe.
+        val importer = async {
+            db.withTransaction {
+                importHoldsTx.complete(Unit)
+                writeMayStart.await()
+                delay(50)
+                repo.clearProsodyInTransaction()
+            }
+        }
+        importHoldsTx.await()
+        val write = async {
+            writeMayStart.complete(Unit)
+            repo.recordWordProsody(
+                "world", features(120.0), now = 2,
+                captureAllowed = { true },
+                expectedWipeGeneration = staleGeneration,
+            )
+        }
+        try {
+            withTimeout(8_000) {
+                importer.await()
+                write.await()
+            }
+        } catch (e: TimeoutCancellationException) {
+            fail("DEADLOCK: capture write and passport-style in-transaction wipe did not finish within 8s")
+        }
+        assertEquals(0, db.wordProsodyDao().count())
+        assertNull(repo.getProsodyProfile())
+    }
+
 }

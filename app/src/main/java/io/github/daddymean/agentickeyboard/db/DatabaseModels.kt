@@ -26,6 +26,8 @@ import io.github.daddymean.agentickeyboard.util.ProsodyFeatures
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
@@ -238,6 +240,61 @@ data class ProsodyProfile(
                 burstShare = ProsodyExtractor.ema(base.burstShare, f.burstShare, first),
                 hesitateShare = ProsodyExtractor.ema(base.hesitateShare, f.hesitateShare, first),
                 backspacesPerWord = ProsodyExtractor.ema(base.backspacesPerWord, f.backspaces.toDouble(), first),
+                updatedAt = now,
+            )
+        }
+
+        /**
+         * Rebuilds the baseline from the per-word rows that still exist, so a
+         * word delete or cap eviction cannot leave dropped samples in the aggregate. Histograms
+         * are approximated by placing each word's [WordProsody.sampleCount] into the
+         * bin of its stored mean (interval-level bins are not kept on the row).
+         * Returns null when nothing remains.
+         */
+        fun rebuild(rows: List<WordProsody>, now: Long): ProsodyProfile? {
+            if (rows.isEmpty()) return null
+            var ikiMean = 0.0; var ikiM2 = 0.0; var ikiN = 0L
+            var pauseMean = 0.0; var pauseM2 = 0.0; var pauseN = 0L
+            val iki = IntArray(ProsodyExtractor.BINS)
+            val pauses = IntArray(ProsodyExtractor.BINS)
+            var burst = 0.0; var hesitate = 0.0; var backspaces = 0.0
+            var samples = 0L
+            for (row in rows) {
+                val n = row.sampleCount.toLong().coerceAtLeast(0)
+                if (n > 0) {
+                    val combined = ProsodyExtractor.combineWelford(
+                        ikiMean, ikiM2, ikiN, row.ikiMeanMs, row.ikiM2.coerceAtLeast(0.0), n,
+                    )
+                    ikiMean = combined.first; ikiM2 = combined.second; ikiN = combined.third
+                    val add = n.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                    ProsodyExtractor.addSaturating(iki, ProsodyExtractor.ikiBin(row.ikiMeanMs), add)
+                    burst += row.burstShareEma * n
+                    hesitate += row.hesitateShareEma * n
+                    backspaces += row.backspacesPerWordEma * n
+                    samples += n
+                }
+                if (row.pauseBeforeEmaMs >= 0 && n > 0) {
+                    val combined = ProsodyExtractor.combineWelford(
+                        pauseMean, pauseM2, pauseN, row.pauseBeforeEmaMs, 0.0, n,
+                    )
+                    pauseMean = combined.first; pauseM2 = combined.second; pauseN = combined.third
+                    val add = n.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                    ProsodyExtractor.addSaturating(pauses, ProsodyExtractor.pauseBin(row.pauseBeforeEmaMs), add)
+                }
+            }
+            if (samples <= 0) return null
+            return ProsodyProfile(
+                id = 0,
+                wordCount = samples.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                ikiHistogram = ProsodyExtractor.encodeHistogram(iki),
+                pauseHistogram = ProsodyExtractor.encodeHistogram(pauses),
+                ikiMeanMs = ikiMean,
+                ikiM2 = ikiM2,
+                pauseMeanMs = pauseMean,
+                pauseM2 = pauseM2,
+                burstShare = burst / samples,
+                hesitateShare = hesitate / samples,
+                backspacesPerWord = backspaces / samples,
                 updatedAt = now,
             )
         }
@@ -531,6 +588,9 @@ interface WordProsodyDao {
 
     @Query("SELECT * FROM word_prosody ORDER BY sampleCount DESC, word ASC LIMIT :limit")
     suspend fun top(limit: Int): List<WordProsody>
+
+    @Query("SELECT * FROM word_prosody")
+    suspend fun getAll(): List<WordProsody>
 
     @Query("SELECT COUNT(*) FROM word_prosody")
     suspend fun count(): Int
@@ -1071,6 +1131,18 @@ internal fun shouldAttemptFallbackRetry(
     return true
 }
 
+/**
+ * Rebuilds [prosody_profile] from the `word_prosody` rows that still exist, or
+ * clears it when none remain. Call inside a transaction after a per-word delete
+ * or cap eviction so dropped samples cannot linger in the baseline.
+ */
+internal suspend fun refreshProsodyBaseline(db: AppDatabase, now: Long = System.currentTimeMillis()) {
+    val remaining = db.wordProsodyDao().getAll()
+    val rebuilt = ProsodyProfile.rebuild(remaining, now)
+    if (rebuilt == null) db.prosodyProfileDao().clearAll()
+    else db.prosodyProfileDao().upsert(rebuilt)
+}
+
 class KeyboardRepository(private val database: () -> AppDatabase) {
     constructor(db: AppDatabase) : this({ db })
 
@@ -1310,16 +1382,30 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
     /**
      * Folds one typed word's rhythm into its `word_prosody` row and the baseline, in one
      * transaction. Callers gate on the learning toggle and sensitive fields first.
+     * [captureAllowed] and [expectedWipeGeneration] are re-checked inside the
+     * transaction so a wipe that won the mutex cannot be undone by a stale write.
      */
-    suspend fun recordWordProsody(word: String, features: ProsodyFeatures, now: Long = System.currentTimeMillis()) {
+    suspend fun recordWordProsody(
+        word: String,
+        features: ProsodyFeatures,
+        now: Long = System.currentTimeMillis(),
+        captureAllowed: () -> Boolean = { true },
+        expectedWipeGeneration: Int = prosodyWipeGeneration,
+    ) {
         val d = db
-        d.withTransaction {
-            val words = d.wordProsodyDao()
-            words.upsert(WordProsody.merge(words.get(word), word, features, now))
-            val over = words.count() - WORD_PROSODY_CAP
-            if (over > 0) words.deleteOldest(over)
-            val profiles = d.prosodyProfileDao()
-            profiles.upsert(ProsodyProfile.merge(profiles.get(), features, now))
+        prosodyMutex.withLock {
+            d.withTransaction {
+                if (!captureAllowed() || expectedWipeGeneration != wipeGeneration.get()) return@withTransaction
+                val words = d.wordProsodyDao()
+                words.upsert(WordProsody.merge(words.get(word), word, features, now))
+                val over = words.count() - WORD_PROSODY_CAP
+                val evicted = if (over > 0) words.deleteOldest(over) else 0
+                if (evicted > 0) {
+                    refreshProsodyBaseline(d, now)
+                } else {
+                    d.prosodyProfileDao().upsert(ProsodyProfile.merge(d.prosodyProfileDao().get(), features, now))
+                }
+            }
         }
     }
 
@@ -1327,25 +1413,56 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
 
     suspend fun getWordProsody(word: String): WordProsody? = db.wordProsodyDao().get(word)
 
-    /** Forgets all typing rhythm: every per-word row and the baseline. */
+    /** Forgets all typing rhythm: every per-word row and the baseline, with secure_delete. */
     suspend fun clearProsody() {
         val d = db
-        d.withTransaction {
-            d.wordProsodyDao().clearAll()
-            d.prosodyProfileDao().clearAll()
+        // Mutex first, then the transaction. Never take the mutex while a
+        // transaction is already open (that inverts this order and deadlocks
+        // against [recordWordProsody]).
+        prosodyMutex.withLock {
+            d.withTransaction {
+                clearProsodyInTransaction()
+            }
+            runCatching {
+                d.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+            }
         }
     }
 
+    /**
+     * Mutex-free wipe for a caller already inside a Room transaction (passport
+     * import, learned-data [secureTx]). Bumps the wipe generation first so an
+     * in-flight [recordWordProsody] fails its in-transaction check and writes
+     * nothing, without taking [prosodyMutex] (which would deadlock: mutex then
+     * transaction vs transaction then mutex).
+     */
+    suspend fun clearProsodyInTransaction() {
+        Companion.clearProsodyInTransaction(db)
+    }
+
     suspend fun deleteProsodyForWord(word: String) {
-        db.wordProsodyDao().delete(word)
+        val d = db
+        d.withTransaction {
+            d.wordProsodyDao().delete(word)
+            refreshProsodyBaseline(d)
+        }
     }
 
     suspend fun getWord(word: String): UserVocabulary? {
         return db.userVocabularyDao().getWord(word)
     }
 
+    /**
+     * Forgets every learned word. Rhythm lives only as long as the word, so this
+     * also wipes `word_prosody` and `prosody_profile` in the same transaction.
+     * Mutex-free: may already be running inside the passport import transaction.
+     */
     suspend fun clearVocabulary() {
-        db.userVocabularyDao().clearAll()
+        val d = db
+        d.withTransaction {
+            d.userVocabularyDao().clearAll()
+            clearProsodyInTransaction()
+        }
     }
 
     // --- Batch writes for imports ---
@@ -1459,5 +1576,23 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
 
         /** LAB-015: at most this many words keep a rhythm row; the oldest are dropped. */
         const val WORD_PROSODY_CAP = 2_000
+
+        /** Shared by every repository in this process so a wipe cannot lose a race to a stale write. */
+        private val prosodyMutex = Mutex()
+        private val wipeGeneration = AtomicInteger(0)
+
+        /**
+         * Mutex-free wipe. The caller must already be inside a Room transaction
+         * and must not hold or take [prosodyMutex].
+         */
+        internal suspend fun clearProsodyInTransaction(db: AppDatabase) {
+            wipeGeneration.incrementAndGet()
+            db.openHelper.writableDatabase.query("PRAGMA secure_delete = ON").use { it.moveToFirst() }
+            db.wordProsodyDao().clearAll()
+            db.prosodyProfileDao().clearAll()
+        }
     }
+
+    /** Bumped at the start of each [clearProsody]; in-flight writes with an older value are dropped. */
+    val prosodyWipeGeneration: Int get() = wipeGeneration.get()
 }

@@ -46,6 +46,10 @@ import io.github.daddymean.agentickeyboard.util.LearnedRuleCleanup
 import io.github.daddymean.agentickeyboard.util.LearnedRuleFilter
 import io.github.daddymean.agentickeyboard.util.LocalSpelling
 import io.github.daddymean.agentickeyboard.util.TapTrail
+import io.github.daddymean.agentickeyboard.util.KeystrokeTrail
+import io.github.daddymean.agentickeyboard.util.ProsodyCommitSource
+import io.github.daddymean.agentickeyboard.util.ProsodyExtractor
+import io.github.daddymean.agentickeyboard.db.ProsodyProfile
 import io.github.daddymean.agentickeyboard.util.TouchCalibration
 import io.github.daddymean.agentickeyboard.util.lastWordOrNull
 import io.github.daddymean.agentickeyboard.util.wordCount
@@ -234,6 +238,8 @@ class KeyboardViewModel(
     fun onNewInputSession() {
         _correctionsPaused.value = false
         autoFixKeptThisSession.clear()
+        // LAB-015: a reused input view must not splice one field's timing onto the next.
+        clearProsodyTrail()
     }
 
     fun setAiToolsExpanded(expanded: Boolean) {
@@ -282,6 +288,10 @@ class KeyboardViewModel(
 
     private val _isLearningPaused = MutableStateFlow(settings?.isLearningPaused ?: false)
     val isLearningPaused = _isLearningPaused.asStateFlow()
+
+    // LAB-015: opt-in typing-rhythm capture (default off).
+    private val _isProsodyCaptureEnabled = MutableStateFlow(settings?.isProsodyCaptureEnabled ?: false)
+    val isProsodyCaptureEnabled = _isProsodyCaptureEnabled.asStateFlow()
 
     private val _isHapticsEnabled = MutableStateFlow(settings?.isHapticsEnabled ?: true)
     val isHapticsEnabled = _isHapticsEnabled.asStateFlow()
@@ -384,6 +394,15 @@ class KeyboardViewModel(
             KeyboardSettings.KEY_KEY_HEIGHT_SCALE -> _keyHeightScale.value = s.keyHeightScale
             KeyboardSettings.KEY_PROOFREAD -> _isProofreadEnabled.value = s.isProofreadEnabled
             KeyboardSettings.KEY_LEARNING_PAUSED -> _isLearningPaused.value = s.isLearningPaused
+            KeyboardSettings.KEY_PROSODY_CAPTURE -> {
+                _isProsodyCaptureEnabled.value = s.isProsodyCaptureEnabled
+                if (!s.isProsodyCaptureEnabled) {
+                    clearProsodyTrail()
+                    // Companion may have already wiped; bump this process's generation
+                    // so an in-flight IME write cannot restore rows.
+                    viewModelScope.launch { repository.clearProsody() }
+                }
+            }
             KeyboardSettings.KEY_HAPTICS -> _isHapticsEnabled.value = s.isHapticsEnabled
             KeyboardSettings.KEY_VOICE_LOCK -> _isVoiceLockEnabled.value = s.isVoiceLockEnabled
             KeyboardSettings.KEY_SEND_GUARD -> _isSendGuardEnabled.value = s.isSendGuardEnabled
@@ -434,13 +453,10 @@ class KeyboardViewModel(
             repository.allAppPersonas.collect { rows -> dropDeletedActivePersona(rows) }
         }
 
-        // Data retention: expire old writing logs
-        viewModelScope.launch {
-            val days = settings?.logRetentionDays ?: 30
-            if (days > 0) {
-                repository.deleteLogsOlderThan(System.currentTimeMillis() - days * DAY_MS)
-            }
-        }
+        // Data retention: expire old writing logs. Typing rhythm is kept as
+        // long as the learned word exists (Keith, 29 Nov 2026) and is not
+        // pruned on this timer.
+        viewModelScope.launch { pruneExpiredPersonalData() }
     }
 
     /**
@@ -681,6 +697,9 @@ class KeyboardViewModel(
         pendingUndo = null
         // KEYBOARD-019: tap positions never carry over to another editor.
         TapTrail.clear()
+        // LAB-015: neither does key timing.
+        clearProsodyTrail()
+        maybePruneExpiredPersonalData()
         proofreadJob?.cancel()
         predictionJob?.cancel()
         _predictiveSuggestions.value = emptyList()
@@ -771,6 +790,17 @@ class KeyboardViewModel(
     fun setLearningPaused(paused: Boolean) {
         _isLearningPaused.value = paused
         settings?.isLearningPaused = paused
+        if (paused) clearProsodyTrail()
+    }
+
+    /** LAB-015: "Learn typing rhythm". Turning it off erases stored rhythm and the in-memory trail. */
+    fun setProsodyCaptureEnabled(enabled: Boolean) {
+        _isProsodyCaptureEnabled.value = enabled
+        settings?.isProsodyCaptureEnabled = enabled
+        if (!enabled) {
+            clearProsodyTrail()
+            viewModelScope.launch { repository.clearProsody() }
+        }
     }
 
     fun setHapticsEnabled(enabled: Boolean) {
@@ -869,9 +899,30 @@ class KeyboardViewModel(
 
     fun setLogRetentionDays(days: Int) {
         settings?.logRetentionDays = days
+        viewModelScope.launch { pruneExpiredPersonalData() }
     }
 
     fun getLogRetentionDays(): Int = settings?.logRetentionDays ?: 30
+
+    /**
+     * Drops writing logs older than [getLogRetentionDays]. No-op when days is 0
+     * (keep forever). Also called on startup and, at most once an hour, when a
+     * new editor is started. Does not touch typing rhythm.
+     */
+    private var lastLogPruneElapsedMs = 0L
+    private suspend fun pruneExpiredPersonalData() {
+        val days = settings?.logRetentionDays ?: 30
+        if (days <= 0) return
+        val cutoff = System.currentTimeMillis() - days * DAY_MS
+        repository.deleteLogsOlderThan(cutoff)
+        lastLogPruneElapsedMs = android.os.SystemClock.elapsedRealtime()
+    }
+
+    private fun maybePruneExpiredPersonalData() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastLogPruneElapsedMs < 3_600_000L) return
+        viewModelScope.launch { pruneExpiredPersonalData() }
+    }
 
     fun setMasteryEnabled(enabled: Boolean) {
         _isMasteryEnabled.value = enabled
@@ -1023,6 +1074,111 @@ class KeyboardViewModel(
             }
         }
     }
+
+    // --- LAB-015 keystroke prosody (timing only, gated like every other learning write) ---
+
+    /** Test hook: the clock for key timing. Production uses elapsedRealtime. */
+    internal var prosodyClock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
+
+    /** Last word commit in this editor session (elapsedRealtime), for the pause before a word. */
+    private var lastProsodyCommitMs: Long? = null
+
+    /** Baseline cached for the relative burst / hesitate thresholds; refreshed after writes. */
+    @Volatile
+    private var prosodyProfileCache: ProsodyProfile? = null
+    private var prosodyProfileLoaded = false
+
+    private fun prosodyCaptureAllowed(): Boolean = isProsodyCaptureStillEnabled() && isLearningAllowed()
+
+    /** Memory flag plus the SharedPreferences value, so a companion toggle-off is visible here. */
+    private fun isProsodyCaptureStillEnabled(): Boolean {
+        val pref = settings?.isProsodyCaptureEnabled
+        return if (pref == null) _isProsodyCaptureEnabled.value else pref && _isProsodyCaptureEnabled.value
+    }
+
+    /** A letter was typed. Records a timestamp only: no character is passed or kept. */
+    fun onProsodyTap() {
+        if (!prosodyCaptureAllowed()) return
+        KeystrokeTrail.record(KeystrokeTrail.Kind.TAP, prosodyClock())
+    }
+
+    /**
+     * A real user backspace (not an undo restore). Takes no text: the deleted character,
+     * the draft and any surrounding text never reach this method.
+     */
+    fun onProsodyBackspace() {
+        if (!prosodyCaptureAllowed()) return
+        KeystrokeTrail.record(KeystrokeTrail.Kind.BACKSPACE, prosodyClock())
+    }
+
+    /** Drops the in-memory trail and the session's last-commit time. */
+    fun clearProsodyTrail() {
+        KeystrokeTrail.clear()
+        lastProsodyCommitMs = null
+        // The baseline may have been cleared from Settings in the other process: reload lazily.
+        prosodyProfileLoaded = false
+        prosodyProfileCache = null
+    }
+
+    /**
+     * A word was committed. Only [ProsodyCommitSource.TYPED] words with real key timing
+     * are learned; swipe and suggestion commits only clear the trail. Rhythm is stored
+     * only next to a word that vocabulary learning would also keep.
+     */
+    fun onProsodyWordCommitted(rawWord: String, source: ProsodyCommitSource) {
+        val now = prosodyClock()
+        val previous = lastProsodyCommitMs
+        lastProsodyCommitMs = now
+        if (source != ProsodyCommitSource.TYPED || !prosodyCaptureAllowed()) {
+            KeystrokeTrail.clear()
+            return
+        }
+        val cleaned = rawWord.replace(NON_ALPHA_REGEX, "").lowercase()
+        if (cleaned.length <= 2 || STOP_WORDS.contains(cleaned)) {
+            KeystrokeTrail.clear()
+            return
+        }
+        val events = KeystrokeTrail.snapshot()
+        KeystrokeTrail.clear()
+        if (events.none { it.kind == KeystrokeTrail.Kind.TAP }) return
+        viewModelScope.launch {
+            // Re-check: paused, switched to a sensitive field, or toggled off since the gate.
+            if (!isLearningAllowed() || !isProsodyCaptureStillEnabled()) return@launch
+            val wipeGeneration = repository.prosodyWipeGeneration
+            try {
+                if (!prosodyProfileLoaded) {
+                    prosodyProfileCache = repository.getProsodyProfile()
+                    prosodyProfileLoaded = true
+                }
+                val profile = prosodyProfileCache
+                val features = ProsodyExtractor.extract(
+                    events, now, previous,
+                    profileWordCount = profile?.wordCount ?: 0,
+                    profileIkiMeanMs = profile?.ikiMeanMs ?: 0.0,
+                ) ?: return@launch
+                if (!isLearningAllowed() || !isProsodyCaptureStillEnabled()) return@launch
+                repository.recordWordProsody(
+                    cleaned, features,
+                    captureAllowed = { isLearningAllowed() && isProsodyCaptureStillEnabled() },
+                    expectedWipeGeneration = wipeGeneration,
+                )
+                // If consent was withdrawn while the write ran, drop anything that landed.
+                if (!isLearningAllowed() || !isProsodyCaptureStillEnabled()) {
+                    repository.clearProsody()
+                    return@launch
+                }
+                prosodyProfileCache = repository.getProsodyProfile()
+                onProsodyFeaturesRecorded(features)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Learning is best-effort; a storage error must not crash typing.
+            }
+        }
+    }
+
+    /** Hook for later slices (session tone window). Features only, never the word. */
+    private fun onProsodyFeaturesRecorded(@Suppress("UNUSED_PARAMETER") features: io.github.daddymean.agentickeyboard.util.ProsodyFeatures) = Unit
 
     /**
      * Resolves what a just-typed word should be replaced with when the user commits
@@ -1828,6 +1984,8 @@ class KeyboardViewModel(
         viewModelScope.launch {
             repository.clearVocabulary()
             repository.clearBigrams()
+            repository.clearProsody()
+            clearProsodyTrail()
         }
     }
 

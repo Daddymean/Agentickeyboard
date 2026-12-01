@@ -124,6 +124,7 @@ private fun KeyboardSettingsCard(viewModel: KeyboardViewModel) {
     val keyHeightScale by viewModel.keyHeightScale.collectAsState()
     val isProofread by viewModel.isProofreadEnabled.collectAsState()
     val isLearningPaused by viewModel.isLearningPaused.collectAsState()
+    val isProsodyCapture by viewModel.isProsodyCaptureEnabled.collectAsState()
     val isHaptics by viewModel.isHapticsEnabled.collectAsState()
     val isVoiceLock by viewModel.isVoiceLockEnabled.collectAsState()
     val isSendGuard by viewModel.isSendGuardEnabled.collectAsState()
@@ -273,9 +274,15 @@ private fun KeyboardSettingsCard(viewModel: KeyboardViewModel) {
             )
             SettingSwitchRow(
                 title = "Pause learning",
-                description = "Incognito for the personalization engine: stop learning vocabulary, word pairs, and corrections, and stop grammar fix and tone check from saving to the writing log.",
+                description = "Incognito for the personalization engine: stop learning vocabulary, word pairs, corrections, and typing rhythm, and stop grammar fix and tone check from saving to the writing log.",
                 checked = isLearningPaused,
                 onCheckedChange = { viewModel.setLearningPaused(it) }
+            )
+            SettingSwitchRow(
+                title = "Learn typing rhythm",
+                description = "Remember how quickly you type, and how often you pause or backspace, for each learned word. Timing only; deleted letters are never stored. Kept as long as the learned word exists, and deleted with that word. Off in password, incognito, and other sensitive fields, and while learning is paused. Turning this off deletes all stored typing rhythm.",
+                checked = isProsodyCapture,
+                onCheckedChange = { viewModel.setProsodyCaptureEnabled(it) }
             )
             SettingSwitchRow(
                 title = "Haptic feedback",
@@ -362,7 +369,7 @@ private fun KeyboardSettingsCard(viewModel: KeyboardViewModel) {
                 fontSize = 12.sp
             )
             Text(
-                "Logs older than this are deleted automatically.",
+                "Logs older than this are deleted automatically. Typing rhythm is not tied to this window: it is kept as long as the learned word exists, and is deleted with that word (or when Learn typing rhythm is turned off).",
                 color = colors.textSecondary,
                 fontSize = 10.sp
             )
