@@ -175,9 +175,17 @@ One long-lived key would link every receipt a person ever shares, and that is a 
 
 ## 9. Verifier
 
-- `tools/proof-of-thought/verify.py`: a CLI using `cryptography` (Apache-2.0/BSD). Inputs are text plus token (plus key card or cache). Output is JSON or human-readable text.
-- `tools/proof-of-thought/verifier.html`: one static file using WebCrypto for ECDSA and a small, auditable DER parser (about 200 lines, no dependency). It runs offline from disk and makes no network calls unless the user turns on the revocation check.
-- Both run the same golden test vectors (§10).
+Built in slice 3 (`tools/proof-of-thought/`, see its README).
+
+- `potverify.py`: the CLI and reference implementation. It uses **only the Python standard library**, which changed from the earlier `cryptography` plan so that nothing needs installing in CI or on a reviewer's machine. It only verifies (RSA PKCS#1 v1.5, ECDSA P-256 and P-384), so the plain modular math has no secret to leak.
+  - Inputs: the received text plus the token (or the token inside the text), and key cards.
+  - Output: a human-readable summary or JSON. Exit code 0 means valid.
+- `pot-verify.js` + `verifier.html`: the same checks with WebCrypto and a small DER parser, opened from disk.
+  - The page embeds the two trust files (a test keeps them identical) and its CSP sets `connect-src 'none'`.
+  - It never touches the network. **Revocation is checked only by the CLI with `--online`**, which downloads Google's public list and sends nothing.
+- Trust anchors: Google's hardware-attestation root **public keys** are pinned in `google-attestation-roots.json`: the RSA-4096 root, re-issued several times with the same key, and the EC P-384 "Key Attestation CA1".
+- Verdicts are `valid`, `valid-with-warnings` (offline revocation, or a boot state other than Verified) and `invalid`, each with plain-sentence reasons and the caveat line.
+- All three implementations run the same golden vectors. The receipts are signed by the Kotlin `ReceiptIssuer` with throwaway test chains (`testdata/`). Python and Node verify them in CI's existing `unittest` step, and `ReceiptVectorTest` re-checks them from Kotlin.
 
 ## 10. Testing
 
@@ -192,7 +200,7 @@ One long-lived key would link every receipt a person ever shares, and that is a 
 
 1. **Origin ledger and composition counters** (built). Pure Kotlin, wired into the service behind an off-by-default flag. No crypto, nothing persisted. HOLD, because it touches the input-connection path next to the twin wrapper. The debug overlay of the live mix moves to slice 2, which adds the settings toggle that makes it reachable.
 2. **Receipt, keys and UI** (built). Keystore attestation, signing, the 🧾 action (tap: receipt, long-press: key card), the settings toggle and New identity. HOLD, second reviewer (crypto). The debug overlay was dropped: the 🧾 result line shows the same mix.
-3. **Verifier.** Python CLI, static HTML and cross-verified golden vectors. Normal review (off-device tooling, no app data).
+3. **Verifier** (built). Standard-library Python CLI, offline HTML + WebCrypto engine, pinned Google root keys, `trusted-builds.json`, and golden vectors signed by the Kotlin code and verified by all three. Normal review (off-device tooling, no app data). It also includes a fix to `KeystoreReceiptSigner`: the lock is now shared by every instance (second review on #250).
 4. **Touch-authenticity signal and stats tuning.** Recalibrate bucket thresholds against Keith's own on-device runs (counts only, kept on the phone).
 
 ## 12. Privacy rules: how this meets each

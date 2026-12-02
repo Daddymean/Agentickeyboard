@@ -1,0 +1,10 @@
+{
+  "_comment": "Signing-certificate SHA-256 digests the verifier accepts for io.github.daddymean.agentickeyboard (DECISIONS 2026-11-30). Empty until a signed release exists: add its digest in the same PR as the signing change. The committed debug.keystore is public, so builds signed with it are named untrusted.",
+  "trusted": [],
+  "untrusted": [
+    {
+      "name": "committed debug.keystore (public key: anyone can sign as this build)",
+      "sha256": "4334534dd5a8a6e953bcd28bee2e3f8d97c862992f549f54029d8f38c7b43414"
+    }
+  ]
+}

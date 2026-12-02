@@ -21,7 +21,9 @@ import java.security.spec.ECGenParameterSpec
  * the model, serial or IMEI. Keystore keys are never part of a backup.
  */
 class KeystoreReceiptSigner : ReceiptSigner {
-    // Calls are serialized so key creation and "new identity" can't interleave mid-call.
+    // Every instance shares one lock (the keyboard service and the Settings "New identity"
+    // button each build their own signer), so key creation and rotation never interleave.
+    // ReceiptIssuer's sign-then-verify still refuses a receipt if a reset lands between calls.
 
     private fun keyStore(): KeyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
 
@@ -50,34 +52,30 @@ class KeystoreReceiptSigner : ReceiptSigner {
         }
     }
 
-    @Synchronized
-    override fun publicKey(app: String): ByteArray {
+    override fun publicKey(app: String): ByteArray = synchronized(LOCK) {
         val alias = alias(app)
         ensureKey(alias)
-        return keyStore().getCertificate(alias).publicKey.encoded
+        keyStore().getCertificate(alias).publicKey.encoded
     }
 
-    @Synchronized
-    override fun sign(app: String, data: ByteArray): ByteArray {
+    override fun sign(app: String, data: ByteArray): ByteArray = synchronized(LOCK) {
         val alias = alias(app)
         ensureKey(alias)
         val key = keyStore().getKey(alias, null) as PrivateKey
-        return Signature.getInstance("SHA256withECDSA").run {
+        Signature.getInstance("SHA256withECDSA").run {
             initSign(key)
             update(data)
             sign()
         }
     }
 
-    @Synchronized
-    override fun attestationChain(app: String): List<ByteArray> {
+    override fun attestationChain(app: String): List<ByteArray> = synchronized(LOCK) {
         val alias = alias(app)
         ensureKey(alias)
-        return keyStore().getCertificateChain(alias)?.map { it.encoded }.orEmpty()
+        keyStore().getCertificateChain(alias)?.map { it.encoded }.orEmpty()
     }
 
-    @Synchronized
-    override fun rotateAll() {
+    override fun rotateAll() = synchronized(LOCK) {
         val store = keyStore()
         store.aliases().toList().filter { it.startsWith(ALIAS_PREFIX) }.forEach { store.deleteEntry(it) }
     }
@@ -85,5 +83,6 @@ class KeystoreReceiptSigner : ReceiptSigner {
     companion object {
         private const val KEYSTORE = "AndroidKeyStore"
         private const val ALIAS_PREFIX = "pot1_"
+        private val LOCK = Any()
     }
 }

@@ -1,0 +1,9 @@
+{
+  "_comment": "Test-only root for the golden vectors. Never a production trust anchor.",
+  "keys": [
+    {
+      "name": "POT TEST ROOT (not Google)",
+      "spki_sha256": "5c3551b958ec63ceb7dd3a120cbcb4741af18eb14ddac91001daa47f8a524ef8"
+    }
+  ]
+}

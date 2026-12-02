@@ -1,0 +1,15 @@
+{
+  "_comment": "Test-only: a made-up release digest the vectors treat as trusted.",
+  "trusted": [
+    {
+      "name": "POT test release",
+      "sha256": "87c8a5f4c0b0acde78904e17c5a8ca792014b6023b48e9a84bdfdec68146a9ae"
+    }
+  ],
+  "untrusted": [
+    {
+      "name": "committed debug.keystore (public key: anyone can sign as this build)",
+      "sha256": "4334534dd5a8a6e953bcd28bee2e3f8d97c862992f549f54029d8f38c7b43414"
+    }
+  ]
+}
