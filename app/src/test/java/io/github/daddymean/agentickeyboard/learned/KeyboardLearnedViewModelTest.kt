@@ -51,8 +51,8 @@ class KeyboardLearnedViewModelTest {
 
     /**
      * Drives the main looper (viewModelScope) and lets Room's executor finish until [done].
-     * Up to 10 s: Room's invalidation runs on its own executor, and 2 s was not always enough
-     * on a loaded CI runner (PR #240, run 46292612018). A passing wait returns as soon as [done].
+     * Up to 10 s; a passing wait returns as soon as [done]. (A timeout here once looked like a
+     * slow runner, but it was the race described in deletedPerAppStyleStopsApplyingToTheCurrentEditor.)
      */
     private fun waitFor(what: String, done: () -> Boolean) {
         repeat(1_000) {
@@ -99,6 +99,12 @@ class KeyboardLearnedViewModelTest {
         val vm = newVm()
         vm.onEditorStarted("com.slack", "Slack", InputType.TYPE_CLASS_TEXT)
         waitFor("stored style applied") { vm.userPersonaPreference.value == "Professional" }
+        // The ViewModel drops a style only when a row it has *seen* disappears: its first
+        // app_personas emission must include the row before the delete, or (Room emits on its
+        // own executor) a late first emission sees no row and nothing is dropped. The clear
+        // below already waited this way; the delete didn't (PR #251, run 46796076276).
+        waitFor("row seen") { rows().any { it.packageName == "com.slack" } }
+        settle()
 
         val entry = runBlocking { data().entries(KeyboardStore.APP_STYLES, 10).single() }
         assertEquals(1, runBlocking { data().delete(entry) })
