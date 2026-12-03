@@ -184,7 +184,9 @@ fun AgenticKeyboardLayout(
     // keyboard background fills it while the keys stay above it.
     navigationBarInset: Dp = 0.dp,
     // Context results are displayed over the keys by the IME without resizing the host.
-    suppressAiPanels: Boolean = false
+    suppressAiPanels: Boolean = false,
+    // Terminal key row (Esc, Tab, Ctrl, arrows): the service sends the real key events.
+    onTerminalKey: (io.github.daddymean.agentickeyboard.util.TerminalKey) -> Unit = {}
 ) {
     val haptic = LocalHapticFeedback.current
     val clipboardManager = LocalClipboardManager.current
@@ -229,6 +231,9 @@ fun AgenticKeyboardLayout(
     val isSwipeToTypeEnabled by viewModel.isSwipeEnabled.collectAsState()
     val isAutoCapitalizeEnabled by viewModel.isAutoCapitalizeEnabled.collectAsState()
     val isNumberRowEnabled by viewModel.isNumberRowEnabled.collectAsState()
+    val isTerminalField by viewModel.isTerminalField.collectAsState()
+    val terminalRowVisible by viewModel.terminalRowVisible.collectAsState()
+    val terminalCtrlArmed by viewModel.terminalCtrlArmed.collectAsState()
     // Size budget for the window the IME was actually given. In a short window
     // (phone in landscape, split screen) the optional number row is the first
     // thing dropped so the keyboard still leaves room for the field being edited.
@@ -2223,6 +2228,20 @@ fun AgenticKeyboardLayout(
         }
         val bottomLetterRowIndex = qwertyRows.size - 1
 
+        if (terminalRowVisible) {
+            TerminalKeyRow(
+                ctrlArmed = terminalCtrlArmed,
+                onCtrl = {
+                    buzz(HapticFeedbackType.TextHandleMove)
+                    viewModel.toggleTerminalCtrl()
+                },
+                onKey = { key ->
+                    buzz(HapticFeedbackType.TextHandleMove)
+                    onTerminalKey(key)
+                }
+            )
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2230,8 +2249,9 @@ fun AgenticKeyboardLayout(
                     keysAreaWidth = size.width.toFloat()
                     keysAreaHeight = size.height.toFloat()
                 }
-                .pointerInput(isSwipeToTypeEnabled, isNumberMode, showNumberRow, trainingStep != null) {
-                    if (isSwipeToTypeEnabled && !isNumberMode && trainingStep == null) {
+                .pointerInput(isSwipeToTypeEnabled, isNumberMode, showNumberRow, trainingStep != null, isTerminalField) {
+                    // No swipe typing in a terminal: shell input is typed key by key.
+                    if (isSwipeToTypeEnabled && !isNumberMode && trainingStep == null && !isTerminalField) {
                         // The swipe decoder maps onto the 3 QWERTY rows; skip the
                         // optional number row band when it is shown.
                         val rowCount = if (showNumberRow) 4f else 3f

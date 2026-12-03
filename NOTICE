@@ -17,6 +17,12 @@ WindowManager.LayoutParams.FLAG_SECURE on the IME window while the focused
 editor is sensitive so the keys stay out of screenshots, recordings and Recents.
 This is a clean re-implementation of those small ideas, not a copy of its files.
 
+Adapted in the terminal key row (app/src/main/java/.../util/TerminalKeys.kt and
+util/EditorPrivacy.kt): treating a TYPE_NULL editor as a terminal, and sending a
+modifier as real key events around the key (modifier down, key down, key up,
+modifier up). This is a clean re-implementation of those small ideas, not a copy
+of its files.
+
 MIT License
 
 Copyright (c) 2026 Wasi Master

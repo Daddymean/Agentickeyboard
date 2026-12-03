@@ -70,6 +70,10 @@ import io.github.daddymean.agentickeyboard.ui.ReplyCompletenessBar
 import io.github.daddymean.agentickeyboard.ui.SnippetVaultBar
 import io.github.daddymean.agentickeyboard.ui.TrustPrismBanner
 import io.github.daddymean.agentickeyboard.util.AppLabelCache
+import io.github.daddymean.agentickeyboard.util.EditorPrivacy
+import io.github.daddymean.agentickeyboard.util.TerminalKey
+import io.github.daddymean.agentickeyboard.util.TerminalKeyStroke
+import io.github.daddymean.agentickeyboard.util.TerminalKeys
 import io.github.daddymean.agentickeyboard.util.EditorSelectionProbe
 import io.github.daddymean.agentickeyboard.util.EditorTextMirror
 import io.github.daddymean.agentickeyboard.util.ClipboardCapture
@@ -307,12 +311,16 @@ class AgenticKeyboardService : InputMethodService(), LifecycleOwner, ViewModelSt
                                 viewModel = viewModel,
                                 suppressAiPanels = contextResultActive,
                                 onKeyPress = { text ->
-                                    // twin: single key; a longer payload is treated as inserted by the connection
-                                    LatencyMeter.time(LatencyMeter.Metric.KEY) {
-                                        trackedInputConnection()?.commitText(text, 1)
+                                    // Sticky Ctrl (terminal key row): the next key goes out as Ctrl+key.
+                                    if (!sendCtrlChord(text)) {
+                                        // twin: single key; a longer payload is treated as inserted by the connection
+                                        LatencyMeter.time(LatencyMeter.Metric.KEY) {
+                                            trackedInputConnection()?.commitText(text, 1)
+                                        }
                                     }
                                 },
                                 onInsertText = { text ->
+                                    viewModel.consumeTerminalCtrl()
                                     twinSession.markInserted(System.currentTimeMillis())
                                     trackedInputConnection()?.commitInserted(text, 1) // twin: inserted
                                 },
@@ -322,9 +330,14 @@ class AgenticKeyboardService : InputMethodService(), LifecycleOwner, ViewModelSt
                                     }
                                 },
                                 onDelete = {
+                                    viewModel.consumeTerminalCtrl()
                                     trackedInputConnection()?.deleteSurroundingText(1, 0)
                                 },
-                                onAction = { performEnterAction() },
+                                onAction = {
+                                    viewModel.consumeTerminalCtrl()
+                                    performEnterAction()
+                                },
+                                onTerminalKey = { key -> sendTerminalKey(key) },
                                 onMicPress = { switchToVoiceInput() },
                                 onCursorMove = { steps -> moveCursor(steps) },
                                 onSmartSelectStart = { startSmartSelect() },
@@ -655,6 +668,35 @@ class AgenticKeyboardService : InputMethodService(), LifecycleOwner, ViewModelSt
         }
     }
 
+    /**
+     * Terminal key row: Esc, Tab and the arrows as real key events, wrapped in
+     * Ctrl when the sticky Ctrl was armed. Sends no text, so nothing here is
+     * ever seen by the learning or twin paths (terminal editors are blocked anyway).
+     */
+    private fun sendTerminalKey(key: TerminalKey) {
+        sendKeyStroke(TerminalKeys.strokeFor(key, viewModel.consumeTerminalCtrl()))
+    }
+
+    /**
+     * With sticky Ctrl armed, a typed character goes out as Ctrl+key (Ctrl+C, Ctrl+D...).
+     * Returns true when it was sent that way. A character with no key code is typed
+     * as text instead; the Ctrl is spent either way.
+     */
+    private fun sendCtrlChord(text: String): Boolean {
+        if (text.length != 1 || !viewModel.consumeTerminalCtrl()) return false
+        val stroke = TerminalKeys.strokeForChar(text[0], ctrl = true) ?: return false
+        sendKeyStroke(stroke)
+        return true
+    }
+
+    private fun sendKeyStroke(stroke: TerminalKeyStroke) {
+        val ic = currentInputConnection ?: return
+        val now = android.os.SystemClock.uptimeMillis()
+        TerminalKeys.eventsFor(stroke).forEach { e ->
+            ic.sendKeyEvent(KeyEvent(now, now, e.action, e.keyCode, 0, e.metaState))
+        }
+    }
+
     private fun moveCursor(steps: Int) {
         if (steps == 0) return
         val ic = currentInputConnection ?: return
@@ -868,6 +910,8 @@ class AgenticKeyboardService : InputMethodService(), LifecycleOwner, ViewModelSt
 
     private fun twinFieldBlocked(info: EditorInfo?): Boolean {
         if (info == null) return true
+        // A terminal is shell input: the twin never captures it (also in sensitiveField).
+        if (EditorPrivacy.isTerminalEditor(info.inputType, info.packageName)) return true
         val field = TwinPrivacyFilter.Field(
             inputType = info.inputType,
             imeOptions = info.imeOptions,

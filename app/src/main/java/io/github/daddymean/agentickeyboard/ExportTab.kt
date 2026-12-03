@@ -120,6 +120,7 @@ private fun KeyboardSettingsCard(viewModel: KeyboardViewModel) {
     val isAutoCapitalize by viewModel.isAutoCapitalizeEnabled.collectAsState()
     val isAutoFix by viewModel.isAutoFixEnabled.collectAsState()
     val isNumberRow by viewModel.isNumberRowEnabled.collectAsState()
+    val isTerminalRow by viewModel.isTerminalRowEnabled.collectAsState()
     val glossaryText by viewModel.projectGlossaryText.collectAsState()
     val keyHeightScale by viewModel.keyHeightScale.collectAsState()
     val isProofread by viewModel.isProofreadEnabled.collectAsState()
@@ -234,6 +235,12 @@ private fun KeyboardSettingsCard(viewModel: KeyboardViewModel) {
                 description = "Show a dedicated 1-0 row above the letters.",
                 checked = isNumberRow,
                 onCheckedChange = { viewModel.setNumberRowEnabled(it) }
+            )
+            SettingSwitchRow(
+                title = "Terminal key row",
+                description = "Always show Esc, Tab, Ctrl and arrow keys. Shown automatically in terminal apps like Termux, where nothing you type is ever learned.",
+                checked = isTerminalRow,
+                onCheckedChange = { viewModel.setTerminalRowEnabled(it) }
             )
             // Key size: width already fills the screen, so this sets key height
             // (and letter size with it).

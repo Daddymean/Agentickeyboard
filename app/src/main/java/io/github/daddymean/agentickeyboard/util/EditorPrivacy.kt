@@ -37,13 +37,15 @@ object EditorPrivacy {
         inputType: Int,
         imeOptions: Int,
         hints: List<String?>,
-        privateImeOptions: String? = null
+        privateImeOptions: String? = null,
+        packageName: String? = null
     ): Boolean =
         isSensitiveEditor(inputType, imeOptions) ||
             hasSensitiveHint(hints) ||
             isOneTimeCode(inputType, hints) ||
             privateImeOptionsRequestNoPersonalizedLearning(privateImeOptions) ||
-            hints.any { privateImeOptionsRequestNoPersonalizedLearning(it) }
+            hints.any { privateImeOptionsRequestNoPersonalizedLearning(it) } ||
+            isTerminalEditor(inputType, packageName)
 
     /**
      * Whether the IME window should carry [android.view.WindowManager.LayoutParams.FLAG_SECURE]
@@ -55,8 +57,33 @@ object EditorPrivacy {
         inputType: Int,
         imeOptions: Int,
         hints: List<String?> = emptyList(),
-        privateImeOptions: String? = null
-    ): Boolean = isSensitiveEditor(inputType, imeOptions, hints, privateImeOptions)
+        privateImeOptions: String? = null,
+        packageName: String? = null
+    ): Boolean = isSensitiveEditor(inputType, imeOptions, hints, privateImeOptions, packageName)
+
+    /**
+     * A terminal emulator: what is typed there is shell input (commands, paths,
+     * tokens pasted into a prompt), never prose. The editor reports
+     * [InputType.TYPE_NULL] (Termux and the framework's fallback connection do),
+     * or its package is a known terminal app. Treated like a sensitive field:
+     * no learning, no twin or prosody capture, no autocorrect or suggestions.
+     * Always on; the terminal key row's setting does not affect it.
+     *
+     * The TYPE_NULL test and the idea of a terminal-aware keyboard are adapted
+     * from wasi-master/wmkeyboard (MIT); see the NOTICE file.
+     */
+    fun isTerminalEditor(inputType: Int, packageName: String?): Boolean =
+        (inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_NULL ||
+            (packageName != null && packageName in TERMINAL_PACKAGES)
+
+    /** Terminal apps recognised by package name even when they report a text input type. */
+    val TERMINAL_PACKAGES: Set<String> = setOf(
+        "com.termux",
+        "org.connectbot",
+        "com.sonelli.juicessh",
+        "jackpal.androidterm",
+        "com.server.auditor.ssh.client"
+    )
 
     /** Any hint names a password, PIN, one-time code, card or ID number. */
     fun hasSensitiveHint(hints: List<String?>): Boolean {
