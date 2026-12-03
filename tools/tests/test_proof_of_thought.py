@@ -5,6 +5,7 @@ The golden vectors were signed by the app's own Kotlin ReceiptIssuer
 """
 
 import base64
+import datetime
 import hashlib
 import importlib.util
 import io
@@ -16,6 +17,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 POT = ROOT / "tools" / "proof-of-thought"
@@ -75,6 +77,41 @@ class GoldenVectorTest(unittest.TestCase):
         r = check(vector("typed_valid")["text"], revocations={format(leaf.serial, "x"): {"status": "REVOKED"}})
         self.assertEqual("invalid", r["verdict"])
         self.assertEqual("revoked", r["attestation"]["revocation"])
+
+    def test_malformed_payload_is_invalid_without_exposing_claims(self):
+        for payload in ({"v": 1}, {"v": 1, "ty": "bad", "sw": 0}):
+            with self.subTest(payload=payload):
+                encoded = pv.b64url(pv.canonical_json(payload).encode("utf-8"))
+                result = check("message", token=f"⟦pot1.{encoded}.AA⟧")
+                self.assertEqual("invalid", result["verdict"])
+                self.assertNotIn("receipt", result)
+                self.assertIn("payload", " ".join(result["problems"]).lower())
+
+    def test_malformed_key_cards_are_ignored_or_rejected(self):
+        v = vector("typed_valid")
+        self.assertEqual("invalid", check(v["text"], cards=[None, 42])["verdict"])
+
+    def test_non_list_attestation_chain_returns_invalid(self):
+        v = vector("typed_valid")
+        cards = [dict(card, chain=42) for card in CARDS]
+        self.assertEqual("invalid", check(v["text"], cards=cards)["verdict"])
+
+    def test_expired_attestation_chain_is_invalid(self):
+        with patch.object(pv, "verification_time", return_value=datetime.datetime(2040, 1, 1, tzinfo=datetime.timezone.utc)):
+            result = check(vector("typed_valid")["text"])
+        self.assertEqual("invalid", result["verdict"])
+        self.assertIn("certificate profile", " ".join(result["problems"]))
+
+    def test_cli_reports_bad_key_card_json_without_a_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            card = Path(tmp) / "card.json"
+            card.write_text("{", encoding="utf-8")
+            output = io.StringIO()
+            with patch.object(pv.sys, "stdin", io.StringIO(vector("typed_valid")["text"])), redirect_stdout(output):
+                code = pv.main(["-", "--key-card", str(card), "--json"])
+        self.assertEqual(1, code)
+        self.assertEqual("invalid", json.loads(output.getvalue())["verdict"])
+        self.assertIn("key card", " ".join(json.loads(output.getvalue())["problems"]))
 
     def test_missing_or_wrong_key_card(self):
         text = vector("typed_valid")["text"]

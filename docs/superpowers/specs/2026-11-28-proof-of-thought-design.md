@@ -118,7 +118,7 @@ The payload is canonical JSON: keys sorted, no whitespace, UTF-8, integers and s
 - The share keys are `ty` typed, `sw` swiped, `as` assisted, `ai` AI, `pa` pasted, `in` inserted (any other keyboard insert) and `uw` unwitnessed.
 - `st.rc` (rhythm) is left out when too few keys were typed to say. `st.touch` arrives with slice 4.
 
-- `th` is the SHA-256 of the receipt's nonce bytes followed by the normalized text (§6.3). Salting with the nonce, which is in the payload, means identical messages don't link receipts across apps or a New identity, and a short message can't be confirmed by guessing (second review on #250).
+- `th` is the SHA-256 of the receipt's nonce bytes followed by the normalized text (§6.3). The nonce is public. It prevents identical normalized text from producing identical hashes across receipts, but does not conceal a short or guessable message from someone who has its receipt.
 - Shares are integer percentages of final characters, rounded so they sum to 100.
 - `t` is the date by default. Minute precision is an opt-in setting, because exact times reveal when someone was typing.
 - `kid` is the first 8 bytes of SHA-256(public key).
@@ -211,7 +211,7 @@ Built in slice 3 (`tools/proof-of-thought/`, see its README).
 | No user data in logs | The ledger and signing log exception class names only |
 | On-device only | No network in the app. The verifier is offline by default |
 | Keys in Keystore, never in the repo | Non-exportable Keystore keys, excluded from backup |
-| Open-source dependencies only | App: platform APIs only. Verifier: `cryptography` (Apache-2.0/BSD) |
+| Open-source dependencies only | App: platform APIs only. Verifier: Python standard library and browser WebCrypto |
 | Twin isolation | The ledger never feeds the twin. The twin's tracked connection is not modified |
 
 ## 13. Decisions (2026-11-30)

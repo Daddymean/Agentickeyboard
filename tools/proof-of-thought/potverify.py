@@ -9,10 +9,10 @@ Checks, in order:
   1. The receipt token parses and its payload is canonical JSON (spec §6.1).
   2. The text hash: SHA-256(nonce || normalized text) equals `th` (spec §6.3).
   3. The key card's public key has the receipt's `kid`, and the ES256 signature verifies.
-  4. The key card's attestation chain: each certificate signed by the next, ending at a
-     pinned Google hardware-attestation root key (google-attestation-roots.json).
-  5. The leaf certificate's key is the key card's key; its KeyDescription says TEE or
-     StrongBox, this app's package, and a signing digest listed in trusted-builds.json.
+  4. The key card's attestation chain follows the supported Android profile and ends
+     at a pinned Google hardware-attestation root key (google-attestation-roots.json).
+  5. The root-nearest attestation is for the receipt key and says TEE or StrongBox,
+     this app's package, and a signing digest listed in trusted-builds.json.
   6. Optional (--online): Google's attestation revocation list.
 
 Offline by default. Nothing about the receipt or the text is ever sent anywhere; --online
@@ -24,6 +24,7 @@ never freshness (spec §7.2). Results are evidence, not proof (spec §3).
 
 import argparse
 import base64
+import datetime
 import hashlib
 import json
 import re
@@ -36,6 +37,10 @@ HERE = Path(__file__).resolve().parent
 APP_PACKAGE = "io.github.daddymean.agentickeyboard"
 REVOCATION_URL = "https://android.googleapis.com/attestation/status"
 KEY_DESCRIPTION_OID = "1.3.6.1.4.1.11129.2.1.17"
+PROVISIONING_OID = "1.3.6.1.4.1.11129.2.1.30"
+BASIC_CONSTRAINTS_OID = "2.5.29.19"
+KEY_USAGE_OID = "2.5.29.15"
+SHARE_FIELDS = ("ty", "sw", "as", "ai", "pa", "in", "uw")
 
 TOKEN_RE = re.compile(r"⟦pot1\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)⟧")
 # Kotlin's `\s` (Java regex default): ASCII whitespace only.
@@ -289,24 +294,63 @@ class PublicKey:
 
 # --- X.509 and the key attestation extension -------------------------------------------
 
+def cert_time(value):
+    text = value.content.decode("ascii")
+    if value.number == 23 and re.fullmatch(r"[0-9]{12}Z", text):
+        text = ("19" if text[:2] >= "50" else "20") + text
+    elif value.number != 24 or not re.fullmatch(r"[0-9]{14}Z", text):
+        raise ValueError("unsupported certificate time")
+    return datetime.datetime.strptime(text, "%Y%m%d%H%M%SZ").replace(tzinfo=datetime.timezone.utc)
+
+
 class Cert:
     def __init__(self, der):
         self.der = der
         cert = der_read(der, 0)
+        if cert.end != len(der):
+            raise ValueError("trailing certificate bytes")
         tbs, sig_alg, sig = cert.children()
         self.tbs = tbs.raw
         self.sig_alg = der_oid(sig_alg.children()[0].content)
         self.signature = sig.content[1:]
         fields = tbs.children()
         idx = 1 if fields[0].cls == 2 and fields[0].number == 0 else 0
+        if fields[idx + 1].raw != sig_alg.raw or not sig.content or sig.content[0] != 0:
+            raise ValueError("inconsistent certificate signature")
         self.serial = der_int(fields[idx].content)
+        self.issuer = fields[idx + 2].raw
+        self.not_before, self.not_after = map(cert_time, fields[idx + 3].children())
+        self.subject = fields[idx + 4].raw
         self.spki = fields[idx + 5].raw
         self.extensions = {}
+        self.critical = set()
         for f in fields[idx + 6:]:
             if f.cls == 2 and f.number == 3:
                 for ext in f.children()[0].children():
                     parts = ext.children()
-                    self.extensions[der_oid(parts[0].content)] = parts[-1].content
+                    oid = der_oid(parts[0].content)
+                    if oid in self.extensions or len(parts) not in (2, 3):
+                        raise ValueError("invalid certificate extension")
+                    self.extensions[oid] = parts[-1].content
+                    if len(parts) == 3:
+                        if parts[1].content != b"\xff":
+                            raise ValueError("invalid extension critical flag")
+                        self.critical.add(oid)
+
+    def permits_issuing(self, ca_below):
+        constraints = self.extensions.get(BASIC_CONSTRAINTS_OID)
+        if constraints is None:
+            return False
+        fields = der_read(constraints, 0).children()
+        if not fields or len(fields) > 2 or fields[0].number != 1 or fields[0].content != b"\xff":
+            return False
+        if len(fields) == 2 and (fields[1].number != 2 or not 0 <= ca_below <= der_int(fields[1].content)):
+            return False
+        usage = self.extensions.get(KEY_USAGE_OID)
+        if usage is None:
+            return True
+        bits = der_read(usage, 0)
+        return bits.number == 3 and len(bits.content) >= 2 and bool(bits.content[1] & 0x04)
 
     def signed_by(self, issuer_key):
         scheme = HASHES.get(self.sig_alg)
@@ -384,41 +428,44 @@ def verify(text, token=None, key_cards=(), roots=None, builds=None, revocations=
         payload_bytes = b64url_decode(parts[0])
         signature = b64url_decode(parts[1])
         payload = json.loads(payload_bytes.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         problems.append("The receipt is damaged and can't be read.")
         return result
-    if not isinstance(payload, dict) or payload.get("v") != 1:
+    if not isinstance(payload, dict) or type(payload.get("v")) is not int or payload["v"] != 1:
         problems.append("Unknown receipt version.")
         return result
-    if canonical_json(payload).encode("utf-8") != payload_bytes:
+    try:
+        canonical = canonical_json(payload).encode("utf-8") == payload_bytes
+    except (UnicodeError, RecursionError):
+        canonical = False
+    if not canonical:
         problems.append("The receipt's payload isn't in canonical form.")
         return result
-    result["receipt"] = payload
-    shares = {k: payload.get(k, 0) for k in ("ty", "sw", "as", "ai", "pa", "in", "uw")}
-    result["human_input"] = shares["ty"] + shares["sw"]
-
     try:
-        nonce = b64url_decode(payload["n"])
-    except (KeyError, ValueError):
-        problems.append("The receipt has no nonce.")
+        nonce = payload_nonce(payload)
+    except (TypeError, ValueError):
+        problems.append("The receipt's payload fields are invalid.")
         return result
+    result["receipt"] = payload
+    result["human_input"] = payload["ty"] + payload["sw"]
+
     if text_hash(nonce, text) != payload.get("th"):
         problems.append("The text doesn't match the receipt: it was changed after signing, or the receipt belongs to other text.")
 
-    card = next((c for c in key_cards if c.get("kid") == payload.get("kid")), None)
+    card = next((c for c in key_cards if isinstance(c, dict) and c.get("kid") == payload["kid"]), None)
     if card is None:
         problems.append("No key card for key " + str(payload.get("kid")) + ". Ask the sender to share it once.")
         return _finish(result)
     try:
-        pub_der = base64.b64decode(card["pub"])
+        pub_der = base64.b64decode(card["pub"], validate=True)
         pub = PublicKey(pub_der)
-    except (KeyError, ValueError):
+    except (KeyError, ValueError, TypeError, IndexError):
         problems.append("The key card's public key can't be read.")
         return _finish(result)
     if hashlib.sha256(pub_der).digest()[:8].hex() != payload["kid"]:
         problems.append("The key card's key doesn't have the receipt's key id.")
         return _finish(result)
-    if len(signature) != 64 or not pub.verify_ecdsa(
+    if len(signature) != 64 or getattr(pub, "curve", None) is not P256 or not pub.verify_ecdsa(
         "sha256", payload_bytes, int.from_bytes(signature[:32], "big"), int.from_bytes(signature[32:], "big")
     ):
         problems.append("The signature doesn't verify: the receipt was forged or altered.")
@@ -427,37 +474,93 @@ def verify(text, token=None, key_cards=(), roots=None, builds=None, revocations=
     return _finish(result)
 
 
+def payload_nonce(payload):
+    shares = [payload.get(k) for k in SHARE_FIELDS]
+    if any(type(n) is not int or not 0 <= n <= 100 for n in shares) or sum(shares) not in (0, 100):
+        raise ValueError("invalid shares")
+    if not isinstance(payload.get("kid"), str) or not re.fullmatch(r"[0-9a-f]{16}", payload["kid"]):
+        raise ValueError("invalid key ID")
+    if not isinstance(payload.get("t"), str) or type(payload.get("stats_v")) is not int:
+        raise ValueError("invalid date or stats version")
+    stats = payload.get("st")
+    if not isinstance(stats, dict) or any(not isinstance(v, str) for v in stats.values()):
+        raise ValueError("invalid stats")
+    values = []
+    for key, size in (("n", 12), ("th", 32)):
+        encoded = payload.get(key)
+        if not isinstance(encoded, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", encoded):
+            raise ValueError("invalid base64url field")
+        value = b64url_decode(encoded)
+        if len(value) != size or b64url(value) != encoded:
+            raise ValueError("invalid base64url length or padding bits")
+        values.append(value)
+    return values[0]
+
+
+def verification_time():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
 def _check_chain(card, pub_der, roots, builds, revocations, problems, warnings):
     info = {"root": None}
     try:
-        chain = [Cert(base64.b64decode(c)) for c in card.get("chain", [])]
+        encoded = card.get("chain", [])
+        if not isinstance(encoded, list) or len(encoded) > 12 or any(
+            not isinstance(c, str) or len(c) > 32768 for c in encoded
+        ):
+            raise ValueError("unexpected chain shape")
+        chain = [Cert(base64.b64decode(c, validate=True)) for c in encoded]
     except (ValueError, IndexError):
         problems.append("The key card's attestation chain can't be read.")
         return info
-    if not chain:
-        problems.append("The key card has no attestation chain, so nothing shows the key is in a phone's secure hardware.")
+    if len(chain) < 2:
+        problems.append("The key card has no complete attestation chain.")
         return info
-    if chain[0].spki != pub_der:
-        problems.append("The attestation chain is for a different key than the key card's.")
-        return info
-    for child, parent in zip(chain, chain[1:]):
-        try:
-            ok = child.signed_by(PublicKey(parent.spki))
-        except ValueError:
-            ok = False
-        if not ok:
-            problems.append("The attestation chain is broken: a certificate isn't signed by the next one.")
-            return info
     root_name = roots.get(hashlib.sha256(chain[-1].spki).hexdigest())
     if root_name is None:
         problems.append("The attestation chain doesn't end at a Google hardware-attestation root key.")
         return info
-    info["root"] = root_name
-
-    ext = chain[0].extensions.get(KEY_DESCRIPTION_OID)
-    if ext is None:
-        problems.append("The key's certificate has no key attestation data.")
+    root = chain[-1]
+    try:
+        root_ok = root.issuer == root.subject and root.signed_by(PublicKey(root.spki))
+    except (ValueError, IndexError):
+        root_ok = False
+    if not root_ok:
+        problems.append("The pinned root certificate is not self-signed.")
         return info
+    info["root"] = root_name
+    now = verification_time()
+    supported_critical = {BASIC_CONSTRAINTS_OID, KEY_USAGE_OID}
+    ca_below = 0
+    for index, (child, parent) in enumerate(zip(chain, chain[1:])):
+        try:
+            ok = (child.issuer == parent.subject and child.not_before <= now <= child.not_after
+                  and not (child.critical - supported_critical) and parent.permits_issuing(ca_below)
+                  and child.signed_by(PublicKey(parent.spki)))
+        except (ValueError, IndexError):
+            ok = False
+        if not ok:
+            problems.append("The attestation chain is broken or outside the supported Android certificate profile.")
+            return info
+        if parent.issuer != parent.subject and index + 1 < len(chain) - 1:
+            ca_below += 1
+
+    # Android specifies the first attestation extension when walking from the root.
+    attest_index = next((i for i in range(len(chain) - 2, -1, -1)
+                         if KEY_DESCRIPTION_OID in chain[i].extensions), None)
+    provision_index = next((i for i in range(len(chain) - 2, -1, -1)
+                            if PROVISIONING_OID in chain[i].extensions), None)
+    if attest_index is None:
+        problems.append("The certificate chain has no key attestation data.")
+        return info
+    if provision_index is not None and attest_index != provision_index - 1:
+        problems.append("The key attestation doesn't follow the provisioning certificate.")
+        return info
+    attestation = chain[attest_index]
+    if attestation.spki != pub_der:
+        problems.append("The attestation chain is for a different key than the key card's.")
+        return info
+    ext = attestation.extensions[KEY_DESCRIPTION_OID]
     try:
         kd = parse_key_description(ext)
     except (ValueError, IndexError):
@@ -544,13 +647,18 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     text = sys.stdin.read() if args.text == "-" else Path(args.text).read_text(encoding="utf-8")
-    cards = [load_json(p) for p in args.key_card]
-    roots = default_roots()
-    if args.roots:
-        roots.update({k["spki_sha256"]: k["name"] for k in load_json(args.roots)["keys"]})
-    builds = load_json(args.builds) if args.builds else default_builds()
-    revocations = fetch_revocations() if args.online else None
-    result = verify(text, args.token, cards, roots, builds, revocations)
+    try:
+        cards = [load_json(p) for p in args.key_card]
+    except (OSError, ValueError, RecursionError):
+        result = {"verdict": "invalid", "problems": ["A key card file is unreadable or isn't valid JSON."],
+                  "warnings": [], "caveat": CAVEAT}
+    else:
+        roots = default_roots()
+        if args.roots:
+            roots.update({k["spki_sha256"]: k["name"] for k in load_json(args.roots)["keys"]})
+        builds = load_json(args.builds) if args.builds else default_builds()
+        revocations = fetch_revocations() if args.online else None
+        result = verify(text, args.token, cards, roots, builds, revocations)
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
     else:

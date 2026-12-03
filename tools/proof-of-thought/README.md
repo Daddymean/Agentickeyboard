@@ -25,8 +25,8 @@ The sender shares a **key card** once per app: in the keyboard, long-press 🧾.
 1. The receipt parses and its payload is canonical JSON.
 2. The text hash: SHA-256(nonce ‖ normalized text) matches `th`.
 3. The key card's key has the receipt's `kid`, and the ES256 signature verifies.
-4. The attestation chain: each certificate is signed by the next, ending at a pinned Google hardware-attestation **root key** (`google-attestation-roots.json`).
-5. The attested key is the key card's key, and its KeyDescription says:
+4. The chain ends at a pinned Google hardware-attestation **root key** (`google-attestation-roots.json`). Non-root certificates must be within their validity dates now. The path checks issuer/subject, signatures, issuing CA constraints, key usage when present, and rejects unsupported critical extensions. This is a verifier for the supported Android attestation profile, not a general-purpose X.509 validator.
+5. As specified by [Android key attestation](https://developer.android.com/privacy-and-security/security-key-attestation), the attestation extension nearest the root is authoritative, and it must immediately follow the provisioning certificate when present. Its public key must be the receipt key, and its KeyDescription must say:
    - TEE or StrongBox,
    - package `io.github.daddymean.agentickeyboard`,
    - a signing digest listed in `trusted-builds.json` (empty until a signed release exists; the public debug key is listed as untrusted).
