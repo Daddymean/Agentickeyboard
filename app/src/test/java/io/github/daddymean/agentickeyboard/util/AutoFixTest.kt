@@ -53,6 +53,13 @@ class AutoFixTest {
     }
 
     @Test
+    fun `missed and accidental initial letters are fixed when there is a clear winner`() {
+        assertEquals("keyboard", space("eyboard"))
+        assertEquals("suggestions", space("uggestions"))
+        assertEquals("keyboard", space("xkeyboard"))
+    }
+
+    @Test
     fun `each guard leaves the word as typed`() {
         assertNull("own word", space("realy", personal = setOf("realy")))
         listOf("lol", "gonna", "tho", "bday", "thx", "pls").forEach { assertNull("slang $it", space(it)) }
