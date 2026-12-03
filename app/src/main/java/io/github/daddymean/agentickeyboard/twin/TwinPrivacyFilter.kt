@@ -35,7 +35,13 @@ object TwinPrivacyFilter {
         val hints: List<String?>,
         val packageName: String?,
         /** The caller knows this window is FLAG_SECURE. */
-        val secureWindow: Boolean = false
+        val secureWindow: Boolean = false,
+        /**
+         * The field's [android.view.inputmethod.EditorInfo.privateImeOptions].
+         * Also often present in [hints]; both are checked for the
+         * noPersonalizedLearning token.
+         */
+        val privateImeOptions: String? = null
     )
 
     fun blocksCapture(field: Field, secureApps: Set<String> = emptySet(), ownPackage: String? = null): Boolean =
@@ -44,7 +50,9 @@ object TwinPrivacyFilter {
     fun reasons(field: Field, secureApps: Set<String> = emptySet(), ownPackage: String? = null): Set<Reason> {
         val out = LinkedHashSet<Reason>()
         if (EditorPrivacy.isPasswordInputType(field.inputType)) out += Reason.PASSWORD
-        if (EditorPrivacy.requestsNoPersonalizedLearning(field.imeOptions)) out += Reason.INCOGNITO
+        if (EditorPrivacy.requestsNoPersonalizedLearning(field.imeOptions, field.privateImeOptions) ||
+            field.hints.any { EditorPrivacy.privateImeOptionsRequestNoPersonalizedLearning(it) }
+        ) out += Reason.INCOGNITO
         val pkg = field.packageName
         if (field.secureWindow || (pkg != null && (pkg == ownPackage || pkg in secureApps))) out += Reason.SECURE_WINDOW
         if (EditorPrivacy.hasSensitiveHint(field.hints)) out += Reason.SENSITIVE_HINT

@@ -683,9 +683,10 @@ class KeyboardViewModel(
         appLabel: String = "",
         inputType: Int,
         imeOptions: Int = 0,
-        hints: List<String?> = emptyList()
+        hints: List<String?> = emptyList(),
+        privateImeOptions: String? = null
     ) {
-        _isSensitiveField.value = EditorPrivacy.isSensitiveEditor(inputType, imeOptions, hints)
+        _isSensitiveField.value = EditorPrivacy.isSensitiveEditor(inputType, imeOptions, hints, privateImeOptions)
         GeminiManager.privacyBlocked = _isSensitiveField.value
         _pendingAiApply.value = null
         haggleEditorSensitive = _isSensitiveField.value

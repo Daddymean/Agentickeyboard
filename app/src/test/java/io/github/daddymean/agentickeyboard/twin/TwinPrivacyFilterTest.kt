@@ -17,8 +17,9 @@ class TwinPrivacyFilterTest {
         imeOptions: Int = EditorInfo.IME_ACTION_SEND,
         hints: List<String?> = emptyList(),
         pkg: String? = "com.whatsapp",
-        secure: Boolean = false
-    ) = Field(inputType, imeOptions, hints, pkg, secure)
+        secure: Boolean = false,
+        privateImeOptions: String? = null
+    ) = Field(inputType, imeOptions, hints, pkg, secure, privateImeOptions = privateImeOptions)
 
     @Test fun `ordinary chat field allows capture`() {
         assertTrue(TwinPrivacyFilter.reasons(field(hints = listOf("Message"))).isEmpty())
@@ -60,5 +61,21 @@ class TwinPrivacyFilterTest {
 
     @Test fun `null and blank hints are ignored`() {
         assertFalse(TwinPrivacyFilter.blocksCapture(field(hints = listOf(null, "", "  "))))
+    }
+
+    @Test fun `privateImeOptions noPersonalizedLearning blocks as incognito`() {
+        assertEquals(
+            setOf(Reason.INCOGNITO),
+            TwinPrivacyFilter.reasons(field(privateImeOptions = "noPersonalizedLearning"))
+        )
+        assertEquals(
+            setOf(Reason.INCOGNITO),
+            TwinPrivacyFilter.reasons(field(privateImeOptions = "com.example.noPersonalizedLearning"))
+        )
+        assertTrue(
+            TwinPrivacyFilter.blocksCapture(field(hints = listOf("nm,noPersonalizedLearning")))
+        )
+        assertFalse(TwinPrivacyFilter.blocksCapture(field(privateImeOptions = "nm")))
+        assertFalse(TwinPrivacyFilter.blocksCapture(field(privateImeOptions = "noMicrophoneKey")))
     }
 }

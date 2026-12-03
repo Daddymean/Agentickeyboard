@@ -8,9 +8,14 @@ import android.view.inputmethod.EditorInfo
  * history, no clipboard capture and no AI. Password-type fields are always
  * sensitive. So is any editor that sets [EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING],
  * the flag browsers' incognito tabs and privacy-conscious apps use to ask the
- * keyboard not to learn from or remember what is typed (KEYBOARD-004).
+ * keyboard not to learn from or remember what is typed (KEYBOARD-004). Some
+ * apps still only send the pre-Oreo Gboard-era string in
+ * [EditorInfo.privateImeOptions] (a comma-separated token ending in
+ * `noPersonalizedLearning`); that is treated the same way.
  *
  * Pure integer logic so it can be unit-tested without an Android runtime.
+ * The private-options form and the idea of FLAG_SECURE on the IME window in
+ * a sensitive field are adapted from wasi-master/wmkeyboard (MIT); see NOTICE.
  */
 object EditorPrivacy {
 
@@ -18,14 +23,40 @@ object EditorPrivacy {
         isPasswordInputType(inputType) || requestsNoPersonalizedLearning(imeOptions)
 
     /**
-     * The keyboard AI / learning path's full check: password or incognito, or
-     * field metadata ([hints]: autofill hints, hint text, label, field name,
-     * private IME options) that names a password, PIN, one-time code, card or
-     * ID number. Shared with the twin's [io.github.daddymean.agentickeyboard.twin.TwinPrivacyFilter]
-     * so both use one word list. Always on; there is no setting that weakens it.
+     * The keyboard AI / learning path's full check: password or incognito (the
+     * IME flag or the privateImeOptions token), or field metadata ([hints]:
+     * autofill hints, hint text, label, field name, private IME options) that
+     * names a password, PIN, one-time code, card or ID number. Shared with the
+     * twin's [io.github.daddymean.agentickeyboard.twin.TwinPrivacyFilter] so both
+     * use one word list. Always on; there is no setting that weakens it.
+     *
+     * [privateImeOptions] is accepted on its own as well as inside [hints],
+     * because the service already folds the string into the hint list.
      */
-    fun isSensitiveEditor(inputType: Int, imeOptions: Int, hints: List<String?>): Boolean =
-        isSensitiveEditor(inputType, imeOptions) || hasSensitiveHint(hints) || isOneTimeCode(inputType, hints)
+    fun isSensitiveEditor(
+        inputType: Int,
+        imeOptions: Int,
+        hints: List<String?>,
+        privateImeOptions: String? = null
+    ): Boolean =
+        isSensitiveEditor(inputType, imeOptions) ||
+            hasSensitiveHint(hints) ||
+            isOneTimeCode(inputType, hints) ||
+            privateImeOptionsRequestNoPersonalizedLearning(privateImeOptions) ||
+            hints.any { privateImeOptionsRequestNoPersonalizedLearning(it) }
+
+    /**
+     * Whether the IME window should carry [android.view.WindowManager.LayoutParams.FLAG_SECURE]
+     * for this editor, so the keys stay out of screenshots, screen recordings
+     * and Recents. Same decision as [isSensitiveEditor]: always on, no setting
+     * weakens it.
+     */
+    fun shouldSecureImeWindow(
+        inputType: Int,
+        imeOptions: Int,
+        hints: List<String?> = emptyList(),
+        privateImeOptions: String? = null
+    ): Boolean = isSensitiveEditor(inputType, imeOptions, hints, privateImeOptions)
 
     /** Any hint names a password, PIN, one-time code, card or ID number. */
     fun hasSensitiveHint(hints: List<String?>): Boolean {
@@ -62,6 +93,27 @@ object EditorPrivacy {
 
     fun requestsNoPersonalizedLearning(imeOptions: Int): Boolean =
         (imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
+
+    fun requestsNoPersonalizedLearning(imeOptions: Int, privateImeOptions: String?): Boolean =
+        requestsNoPersonalizedLearning(imeOptions) ||
+            privateImeOptionsRequestNoPersonalizedLearning(privateImeOptions)
+
+    /**
+     * Pre-Oreo / Gboard-era incognito request: a comma-separated
+     * [EditorInfo.privateImeOptions] token that ends with
+     * `noPersonalizedLearning` (optionally package-prefixed), case-insensitive.
+     *
+     * The bare token `nm` is *not* this. In LatinIME/Gboard, `nm` means
+     * "no microphone" (also `noMicrophoneKey`). Treating it as a learning
+     * block would mark ordinary search fields sensitive and would put
+     * FLAG_SECURE on the keyboard there.
+     */
+    fun privateImeOptionsRequestNoPersonalizedLearning(privateImeOptions: String?): Boolean {
+        if (privateImeOptions.isNullOrBlank()) return false
+        return privateImeOptions.split(',').any { token ->
+            token.trim().endsWith("noPersonalizedLearning", ignoreCase = true)
+        }
+    }
 
     fun isPasswordInputType(inputType: Int): Boolean {
         val variation = inputType and InputType.TYPE_MASK_VARIATION
