@@ -23,6 +23,8 @@ class KeyboardSettings(context: Context) {
         const val KEY_AUTO_FIX = "auto_fix_on_space"
         const val KEY_AUTO_FIX_NEVER = "auto_fix_never_words"
         const val KEY_NUMBER_ROW = "number_row"
+        /** Show the Esc / Tab / Ctrl / arrows row in every editor (terminals always show it). */
+        const val KEY_TERMINAL_ROW = "terminal_key_row"
         const val KEY_KEY_HEIGHT_SCALE = "key_height_scale"
 
         /** Key-size presets offered in settings (label to key-height multiplier). */
@@ -144,6 +146,10 @@ class KeyboardSettings(context: Context) {
     var isNumberRowEnabled: Boolean
         get() = prefs.getBoolean(KEY_NUMBER_ROW, true)
         set(value) = prefs.edit().putBoolean(KEY_NUMBER_ROW, value).apply()
+
+    var isTerminalRowEnabled: Boolean
+        get() = prefs.getBoolean(KEY_TERMINAL_ROW, false)
+        set(value) = prefs.edit().putBoolean(KEY_TERMINAL_ROW, value).apply()
 
     /** Multiplier on the base key height; see KEY_SIZE_PRESETS. */
     var keyHeightScale: Float

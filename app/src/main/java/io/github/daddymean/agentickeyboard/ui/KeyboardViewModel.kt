@@ -17,6 +17,7 @@ import io.github.daddymean.agentickeyboard.network.GeminiManager
 import io.github.daddymean.agentickeyboard.network.GrammarCorrectionResponse
 import io.github.daddymean.agentickeyboard.network.ToneAnalysisResponse
 import io.github.daddymean.agentickeyboard.util.QuickAnswers
+import io.github.daddymean.agentickeyboard.util.CtrlLatch
 import io.github.daddymean.agentickeyboard.util.EditorPrivacy
 import io.github.daddymean.agentickeyboard.util.IncomingMoodSession
 import io.github.daddymean.agentickeyboard.util.ToneMatch
@@ -337,6 +338,44 @@ class KeyboardViewModel(
     private val _isSensitiveField = MutableStateFlow(false)
     val isSensitiveField = _isSensitiveField.asStateFlow()
 
+    // Terminal editors (TYPE_NULL, Termux and similar) are also sensitive: see
+    // EditorPrivacy.isTerminalEditor. This flag only drives the terminal key row.
+    private val _isTerminalField = MutableStateFlow(false)
+    val isTerminalField = _isTerminalField.asStateFlow()
+
+    private val _isTerminalRowEnabled = MutableStateFlow(settings?.isTerminalRowEnabled ?: false)
+    val isTerminalRowEnabled = _isTerminalRowEnabled.asStateFlow()
+
+    /** The terminal key row shows in a terminal editor, or anywhere when the setting is on. */
+    private val _terminalRowVisible = MutableStateFlow(_isTerminalRowEnabled.value)
+    val terminalRowVisible = _terminalRowVisible.asStateFlow()
+
+    private val ctrlLatch = CtrlLatch()
+    private val _terminalCtrlArmed = MutableStateFlow(false)
+    val terminalCtrlArmed = _terminalCtrlArmed.asStateFlow()
+
+    private fun refreshTerminalRow() {
+        _terminalRowVisible.value = _isTerminalField.value || _isTerminalRowEnabled.value
+        if (!_terminalRowVisible.value) clearTerminalCtrl()
+    }
+
+    fun toggleTerminalCtrl() {
+        ctrlLatch.toggle()
+        _terminalCtrlArmed.value = ctrlLatch.armed
+    }
+
+    /** True when Ctrl was armed; it is disarmed either way (one-shot). */
+    fun consumeTerminalCtrl(): Boolean {
+        val was = ctrlLatch.consume()
+        _terminalCtrlArmed.value = false
+        return was
+    }
+
+    private fun clearTerminalCtrl() {
+        ctrlLatch.clear()
+        _terminalCtrlArmed.value = false
+    }
+
     private val _usageStats = MutableStateFlow(
         UsageStats(
             autoCorrections = settings?.statAutoCorrections ?: 0,
@@ -391,6 +430,10 @@ class KeyboardViewModel(
             KeyboardSettings.KEY_PROJECT_GLOSSARY ->
                 glossaryGuardWords.value = ProjectGlossary.autoFixGuard(ProjectGlossary.parse(s.projectGlossary))
             KeyboardSettings.KEY_NUMBER_ROW -> _isNumberRowEnabled.value = s.isNumberRowEnabled
+            KeyboardSettings.KEY_TERMINAL_ROW -> {
+                _isTerminalRowEnabled.value = s.isTerminalRowEnabled
+                refreshTerminalRow()
+            }
             KeyboardSettings.KEY_KEY_HEIGHT_SCALE -> _keyHeightScale.value = s.keyHeightScale
             KeyboardSettings.KEY_PROOFREAD -> _isProofreadEnabled.value = s.isProofreadEnabled
             KeyboardSettings.KEY_LEARNING_PAUSED -> _isLearningPaused.value = s.isLearningPaused
@@ -686,7 +729,11 @@ class KeyboardViewModel(
         hints: List<String?> = emptyList(),
         privateImeOptions: String? = null
     ) {
-        _isSensitiveField.value = EditorPrivacy.isSensitiveEditor(inputType, imeOptions, hints, privateImeOptions)
+        // A terminal (TYPE_NULL, Termux...) is sensitive: shell input is never learned.
+        _isSensitiveField.value = EditorPrivacy.isSensitiveEditor(inputType, imeOptions, hints, privateImeOptions, packageName)
+        _isTerminalField.value = EditorPrivacy.isTerminalEditor(inputType, packageName)
+        clearTerminalCtrl() // Ctrl never carries over to another editor
+        refreshTerminalRow()
         GeminiManager.privacyBlocked = _isSensitiveField.value
         _pendingAiApply.value = null
         haggleEditorSensitive = _isSensitiveField.value
@@ -777,6 +824,12 @@ class KeyboardViewModel(
     fun setNumberRowEnabled(enabled: Boolean) {
         _isNumberRowEnabled.value = enabled
         settings?.isNumberRowEnabled = enabled
+    }
+
+    fun setTerminalRowEnabled(enabled: Boolean) {
+        _isTerminalRowEnabled.value = enabled
+        settings?.isTerminalRowEnabled = enabled
+        refreshTerminalRow()
     }
 
     fun setProofreadEnabled(enabled: Boolean) {
