@@ -56,7 +56,8 @@ class ProximityScoringEquivalenceTest {
     private fun plausibleStart(token: String, word: String): Boolean {
         val t = token[0]
         val w = word[0]
-        return t == w || ProximitySpelling.areNeighbours(t, w) ||
+        return (token.length >= 5 && (word.drop(1) == token || token.drop(1) == word)) ||
+            t == w || ProximitySpelling.areNeighbours(t, w) ||
             (token.length > 1 && word.length > 1 && token[1] == w && token[0] == word[1])
     }
 

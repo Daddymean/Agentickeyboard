@@ -34,6 +34,14 @@ class ProximitySpellingTest {
         assertTrue("fixed $fixed of 16: ${keithWords.map { it.first to firstChip(it.first, true) }}", fixed >= 13)
     }
 
+    @Test fun `long words with a missed or accidental first letter remain correction candidates`() {
+        for ((typed, expected) in listOf(
+            "eyboard" to "keyboard", "uggestions" to "suggestions", "xkeyboard" to "keyboard"
+        )) {
+            assertEquals(typed, expected, firstChip(typed, proximity = true))
+        }
+    }
+
     @Test fun `common slang is never offered a correction`() {
         for (word in LocalSpelling.COMMON_SLANG) {
             val chips = spelling.predictiveSuggestions(word, emptyList(), null, proximity = true)

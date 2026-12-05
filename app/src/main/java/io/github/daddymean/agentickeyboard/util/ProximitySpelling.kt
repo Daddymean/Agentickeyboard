@@ -69,6 +69,21 @@ internal class ProximitySpelling(private val ranked: List<String>, private val r
             }
             node = trie.nextSibling[node]
         }
+        // The trie deliberately narrows the first letter. Recover exact leading
+        // insertions/deletions with at most 27 dictionary lookups, rather than
+        // widening every trie branch on each keystroke. Short fragments keep
+        // their existing behaviour; all normal auto-fix confidence guards apply.
+        if (n >= 5) {
+            fun addInitialEdit(word: String, cost: Double) {
+                val rank = ranks[word] ?: return
+                if (search.found.any { it.scored.word == word }) return
+                search.found.add(Found(rank, Scored(word, cost, cost * COST_WEIGHT + log10(rank + 10.0))))
+            }
+            for (letter in 'a'..'z') {
+                addInitialEdit(letter + token, if (letter in "aeiou") DROPPED_VOWEL else 1.0)
+            }
+            addInitialEdit(token.drop(1), 1.0)
+        }
         // Ties keep dictionary order, as a stable sort of the word-by-word scan did.
         search.found.sortWith(compareBy<Found> { it.scored.score }.thenBy { it.index })
         return search.found.take(limit).map { it.scored }
