@@ -20,6 +20,7 @@ Read at session start (with [DECISIONS.md](DECISIONS.md)) instead of exploring t
 | `supabase/` | Edge functions, migrations, tests for the context sync backend. Twin data never goes here |
 | `tools/twin-export/` | Off-device Python: decrypt export, open release archive, open time capsule |
 | `tools/voice/` | Off-device voice-cloning pipeline (Chatterbox / OpenVoice V2) |
+| `tools/proof-of-thought/` | Off-device Proof of Thought receipt verifier: stdlib Python CLI, offline HTML/WebCrypto page, pinned Google attestation roots, trusted builds, golden vectors |
 | `tools/cloud-gradle.sh` | Local build/test in cloud sessions: installs the Android SDK on first use, then runs Gradle with retries. See [agent-environment.md](agent-environment.md) |
 | `tools/tests/`, `tools/build_manifest.py` | Artifact manifest tooling + tests (run first in CI) |
 | `.github/workflows/` | `android-build.yml` (build, tests, lint, commit summary), `codeql.yml`, `supabase.yml` |

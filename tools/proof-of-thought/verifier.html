@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proof of Thought Verifier</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'">
+<style>
+  :root { --bg:#f7f7f5; --card:#fff; --text:#1d1d1f; --muted:#5f6368; --line:#d9d9d6; --ok:#137333; --bad:#b3261e; --warn:#8a5a00; --accent:#3c4fd1; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151517; --card:#1f1f22; --text:#ececee; --muted:#a3a3a8; --line:#34343a; --ok:#6dd58c; --bad:#ff8a80; --warn:#f2c15e; --accent:#9aa8ff; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p.lead { color: var(--muted); margin: 0 0 20px; }
+  label { display:block; font-weight:600; margin: 16px 0 6px; }
+  .hint { font-weight:400; color:var(--muted); font-size:13px; }
+  textarea { width:100%; min-height:110px; padding:10px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--text); font:13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  button { margin-top:16px; padding:10px 18px; border:0; border-radius:8px; background:var(--accent); color:#fff; font-weight:600; font-size:15px; cursor:pointer; }
+  #out { margin-top: 20px; padding: 16px; border:1px solid var(--line); border-radius: 10px; background: var(--card); display:none; }
+  .verdict { font-size: 18px; font-weight: 700; }
+  .valid { color: var(--ok); } .invalid { color: var(--bad); } .valid-with-warnings { color: var(--warn); }
+  ul { padding-left: 20px; margin: 8px 0; }
+  li.problem { color: var(--bad); } li.warning { color: var(--warn); }
+  .row { margin: 6px 0; } .k { color: var(--muted); }
+  footer { color: var(--muted); font-size: 13px; margin-top: 24px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Proof of Thought Verifier</h1>
+  <p class="lead">Checks an Agentickeyboard receipt against the message it came with. Runs entirely on this page, offline: nothing you paste leaves your computer.</p>
+
+  <label for="text">Message as you received it <span class="hint">(the receipt ⟦pot1.…⟧ can be inside it)</span></label>
+  <textarea id="text" spellcheck="false"></textarea>
+
+  <label for="token">Receipt <span class="hint">(only if it isn't in the message)</span></label>
+  <textarea id="token" spellcheck="false" style="min-height:60px"></textarea>
+
+  <label for="cards">Sender's key card(s) <span class="hint">(JSON, shared once per app; several can be pasted one after another)</span></label>
+  <textarea id="cards" spellcheck="false"></textarea>
+
+  <button id="go" type="button">Verify</button>
+  <section id="out" aria-live="polite"></section>
+
+  <footer>Revocation isn't checked here; for Google's revocation list run <code>potverify.py --online</code>.
+  Trusted roots and builds are built into this page (from google-attestation-roots.json and trusted-builds.json).</footer>
+</main>
+
+<script type="application/json" id="pot-roots">{"_comment":"Pinned Google hardware key attestation root public keys. Source: https://android.googleapis.com/attestation/root, cross-checked against https://developer.android.com/privacy-and-security/security-key-attestation (fetched 2026-12-02). The chain's last certificate must carry one of these keys; the RSA root has been re-issued with the same key, so the key, not the certificate, is pinned.","keys":[{"name":"Google hardware attestation root (RSA-4096)","spki_sha256":"feb2ea7551ee316ed4bb443c8293b884dbfdea40b603ee3e4f4a897e4580fbae","certificate_pem":"-----BEGIN CERTIFICATE-----\nMIIFHDCCAwSgAwIBAgIJAPHBcqaZ6vUdMA0GCSqGSIb3DQEBCwUAMBsxGTAXBgNV\nBAUTEGY5MjAwOWU4NTNiNmIwNDUwHhcNMjIwMzIwMTgwNzQ4WhcNNDIwMzE1MTgw\nNzQ4WjAbMRkwFwYDVQQFExBmOTIwMDllODUzYjZiMDQ1MIICIjANBgkqhkiG9w0B\nAQEFAAOCAg8AMIICCgKCAgEAr7bHgiuxpwHsK7Qui8xUFmOr75gvMsd/dTEDDJdS\nSxtf6An7xyqpRR90PL2abxM1dEqlXnf2tqw1Ne4Xwl5jlRfdnJLmN0pTy/4lj4/7\ntv0Sk3iiKkypnEUtR6WfMgH0QZfKHM1+di+y9TFRtv6y//0rb+T+W8a9nsNL/ggj\nnar86461qO0rOs2cXjp3kOG1FEJ5MVmFmBGtnrKpa73XpXyTqRxB/M0n1n/W9nGq\nC4FSYa04T6N5RIZGBN2z2MT5IKGbFlbC8UrW0DxW7AYImQQcHtGl/m00QLVWutHQ\noVJYnFPlXTcHYvASLu+RhhsbDmxMgJJ0mcDpvsC4PjvB+TxywElgS70vE0XmLD+O\nJtvsBslHZvPBKCOdT0MS+tgSOIfga+z1Z1g7+DVagf7quvmag8jfPioyKvxnK/Eg\nsTUVi2ghzq8wm27ud/mIM7AY2qEORR8Go3TVB4HzWQgpZrt3i5MIlCaY504LzSRi\nigHCzAPlHws+W0rB5N+er5/2pJKnfBSDiCiFAVtCLOZ7gLiMm0jhO2B6tUXHI/+M\nRPjy02i59lINMRRev56GKtcd9qO/0kUJWdZTdA2XoS82ixPvZtXQpUpuL12ab+9E\naDK8Z4RHJYYfCT3Q5vNAXaiWQ+8PTWm2QgBR/bkwSWc+NpUFgNPN9PvQi8WEg5Um\nAGMCAwEAAaNjMGEwHQYDVR0OBBYEFDZh4QB8iAUJUYtEbEf/GkzJ6k8SMB8GA1Ud\nIwQYMBaAFDZh4QB8iAUJUYtEbEf/GkzJ6k8SMA8GA1UdEwEB/wQFMAMBAf8wDgYD\nVR0PAQH/BAQDAgIEMA0GCSqGSIb3DQEBCwUAA4ICAQB8cMqTllHc8U+qCrOlg3H7\n174lmaCsbo/bJ0C17JEgMLb4kvrqsXZs01U3mB/qABg/1t5Pd5AORHARs1hhqGIC\nW/nKMav574f9rZN4PC2ZlufGXb7sIdJpGiO9ctRhiLuYuly10JccUZGEHpHSYM2G\ntkgYbZba6lsCPYAAP83cyDV+1aOkTf1RCp/lM0PKvmxYN10RYsK631jrleGdcdkx\noSK//mSQbgcWnmAEZrzHoF1/0gso1HZgIn0YLzVhLSA/iXCX4QT2h3J5z3znluKG\n1nv8NQdxei2DIIhASWfu804CA96cQKTTlaae2fweqXjdN1/v2nqOhngNyz1361mF\nmr4XmaKH/ItTwOe72NI9ZcwS1lVaCvsIkTDCEXdm9rCNPAY10iTunIHFXRh+7KPz\nlHGewCq/8TOohBRn0/NNfh7uRslOSZ/xKbN9tMBtw37Z8d2vvnXq/YWdsm1+JLVw\nn6yYD/yacNJBlwpddla8eaVMjsF6nBnIgQOf9zKSe06nSTqvgwUHosgOECZJZ1Eu\nzbH4yswbt02tKtKEFhx+v+OTge/06V+jGsqTWLsfrOCNLuA8H++z+pUENmpqnnHo\nvaI47gC+TNpkgYGkkBT6B/m/U01BuOBBTzhIlMEZq9qkDWuM2cA5kW5V3FJUcfHn\nw1IdYIg2Wxg7yHcQZemFQg==\n-----END CERTIFICATE-----"},{"name":"Google Key Attestation CA1 (EC P-384)","spki_sha256":"3ee44512a1af2beb39c889490c60ea3f82e43f5d5a5532f5ab9419f676cd07ec","certificate_pem":"-----BEGIN CERTIFICATE-----\nMIICIjCCAaigAwIBAgIRAISp0Cl7DrWK5/8OgN52BgUwCgYIKoZIzj0EAwMwUjEc\nMBoGA1UEAwwTS2V5IEF0dGVzdGF0aW9uIENBMTEQMA4GA1UECwwHQW5kcm9pZDET\nMBEGA1UECgwKR29vZ2xlIExMQzELMAkGA1UEBhMCVVMwHhcNMjUwNzE3MjIzMjE4\nWhcNMzUwNzE1MjIzMjE4WjBSMRwwGgYDVQQDDBNLZXkgQXR0ZXN0YXRpb24gQ0Ex\nMRAwDgYDVQQLDAdBbmRyb2lkMRMwEQYDVQQKDApHb29nbGUgTExDMQswCQYDVQQG\nEwJVUzB2MBAGByqGSM49AgEGBSuBBAAiA2IABCPaI3FO3z5bBQo8cuiEas4HjqCt\nG/mLFfRT0MsIssPBEEU5Cfbt6sH5yOAxqEi5QagpU1yX4HwnGb7OtBYpDTB57uH5\nEczm34A5FNijV3s0/f0UPl7zbJcTx6xwqMIRq6NCMEAwDwYDVR0TAQH/BAUwAwEB\n/zAOBgNVHQ8BAf8EBAMCAQYwHQYDVR0OBBYEFFIyuyz7RkOb3NaBqQ5lZuA0QepA\nMAoGCCqGSM49BAMDA2gAMGUCMETfjPO/HwqReR2CS7p0ZWoD/LHs6hDi422opifH\nEUaYLxwGlT9SLdjkVpz0UUOR5wIxAIoGyxGKRHVTpqpGRFiJtQEOOTp/+s1GcxeY\nuR2zh/80lQyu9vAFCj6E4AXc+osmRg==\n-----END CERTIFICATE-----"}]}</script>
+<script type="application/json" id="pot-builds">{"_comment":"Signing-certificate SHA-256 digests the verifier accepts for io.github.daddymean.agentickeyboard (DECISIONS 2026-11-30). Empty until a signed release exists: add its digest in the same PR as the signing change. The committed debug.keystore is public, so builds signed with it are named untrusted.","trusted":[],"untrusted":[{"name":"committed debug.keystore (public key: anyone can sign as this build)","sha256":"4334534dd5a8a6e953bcd28bee2e3f8d97c862992f549f54029d8f38c7b43414"}]}</script>
+<script src="pot-verify.js"></script>
+<script>
+(function () {
+  "use strict";
+  const roots = PotVerify.rootsFrom(JSON.parse(document.getElementById("pot-roots").textContent));
+  const builds = JSON.parse(document.getElementById("pot-builds").textContent);
+  const out = document.getElementById("out");
+
+  function parseCards(s) {
+    const cards = [];
+    let depth = 0, start = -1, inStr = false, esc = false;
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
+      if (c === '"') inStr = true;
+      else if (c === "{") { if (depth++ === 0) start = i; }
+      else if (c === "}" && --depth === 0) { try { cards.push(JSON.parse(s.slice(start, i + 1))); } catch (e) {} }
+    }
+    return cards;
+  }
+
+  function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+  function render(r) {
+    out.replaceChildren();
+    const label = { "valid": "✅ Valid", "valid-with-warnings": "✅ Valid, with warnings", "invalid": "❌ Not valid" }[r.verdict];
+    out.append(el("div", "verdict " + r.verdict, label));
+    if (r.receipt) {
+      const p = r.receipt, mix = [r.human_input + "% human-input (typed " + (p.ty || 0) + "%, swiped " + (p.sw || 0) + "%)"];
+      [["as", "assisted"], ["ai", "AI"], ["pa", "pasted"], ["in", "inserted"], ["uw", "unwitnessed"]].forEach(function (x) { if (p[x[0]]) mix.push(p[x[0]] + "% " + x[1]); });
+      const add = function (k, v) { const d = el("div", "row"); d.append(el("span", "k", k + ": "), document.createTextNode(v)); out.append(d); };
+      add("Origin", mix.join(" · "));
+      if (p.st) add("Composition", Object.keys(p.st).sort().map(function (k) { return k + "=" + p.st[k]; }).join(", "));
+      add("Signed on", p.t + " · key " + p.kid);
+      const a = r.attestation;
+      if (a && a.root) add("Attestation", a.root + " · " + a.security_level + " · boot " + a.verified_boot + " · build " + a.build);
+    }
+    if (r.problems.length || r.warnings.length) {
+      const ul = el("ul");
+      r.problems.forEach(function (t) { ul.append(el("li", "problem", t)); });
+      r.warnings.filter(function (t) { return t.indexOf("Revocation") !== 0; }).forEach(function (t) { ul.append(el("li", "warning", t)); });
+      out.append(ul);
+    }
+    out.append(el("div", "k", r.caveat));
+    out.style.display = "block";
+  }
+
+  document.getElementById("go").addEventListener("click", async function () {
+    const text = document.getElementById("text").value;
+    const token = document.getElementById("token").value.trim() || null;
+    const keyCards = parseCards(document.getElementById("cards").value);
+    try { render(await PotVerify.verify(text, { token: token, keyCards: keyCards, roots: roots, builds: builds, revocations: null })); }
+    catch (e) { render({ verdict: "invalid", problems: ["Couldn't verify (" + e.name + ")."], warnings: [], caveat: PotVerify.CAVEAT }); }
+  });
+})();
+</script>
+</body>
+</html>
