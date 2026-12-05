@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.ExtractedTextRequest
@@ -871,7 +872,8 @@ class AgenticKeyboardService : InputMethodService(), LifecycleOwner, ViewModelSt
             inputType = info.inputType,
             imeOptions = info.imeOptions,
             hints = editorHints(info),
-            packageName = info.packageName
+            packageName = info.packageName,
+            privateImeOptions = info.privateImeOptions
         )
         return TwinPrivacyFilter.blocksCapture(field, twinPrefs.secureApps, ownPackage = packageName)
     }
@@ -1073,11 +1075,13 @@ class AgenticKeyboardService : InputMethodService(), LifecycleOwner, ViewModelSt
             resolveAppLabel(info?.packageName),
             info?.inputType ?: 0,
             info?.imeOptions ?: 0,
-            editorHints(info)
+            editorHints(info),
+            info?.privateImeOptions
         )
         refreshClipboardSettings()
         twinFieldBlocked = twinFieldBlocked(info)
         viewModel.applyTwinPrivacyBlock(twinFieldBlocked)
+        applyImeWindowSecurity()
         if (!restarting) {
             // KEYBOARD-024: a new field. Whatever it already holds was not typed here.
             startTwinSession(info)
@@ -1127,8 +1131,27 @@ class AgenticKeyboardService : InputMethodService(), LifecycleOwner, ViewModelSt
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         inputViewShown = true
+        // Re-evaluate here: onStartInput can run before the IME window exists.
+        applyImeWindowSecurity()
         scheduleIncomingMood()
         updateQuickAskBubble()
+    }
+
+    /**
+     * Keep the IME window out of screenshots, recordings and Recents while
+     * the focused editor is sensitive (password, OTP, incognito, and the
+     * privateImeOptions noPersonalizedLearning token). Cleared again in a
+     * non-sensitive editor. Always on; no setting weakens it.
+     *
+     * Adapted from wasi-master/wmkeyboard (MIT); see NOTICE.
+     */
+    private fun applyImeWindowSecurity() {
+        val win = window?.window ?: return
+        if (viewModel.isSensitiveField.value) {
+            win.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            win.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
     }
 
     // --- KEYBOARD-044: optional quick-ask bubble -------------------------------------

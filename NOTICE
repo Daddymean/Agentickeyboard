@@ -1,0 +1,40 @@
+Agentickeyboard third-party notices
+===================================
+
+This file credits code and design ideas that Agentickeyboard adapted from other
+open-source projects. Libraries pulled in through Gradle keep their own licenses
+(see docs/third-party-word-lists.md for word lists and third_party/ for bundled
+components).
+
+wmkeyboard
+----------
+https://github.com/wasi-master/wmkeyboard
+
+Adapted in EditorPrivacy and AgenticKeyboardService: treating a comma-separated
+EditorInfo.privateImeOptions token that ends in noPersonalizedLearning as the
+same incognito request as IME_FLAG_NO_PERSONALIZED_LEARNING, and setting
+WindowManager.LayoutParams.FLAG_SECURE on the IME window while the focused
+editor is sensitive so the keys stay out of screenshots, recordings and Recents.
+This is a clean re-implementation of those small ideas, not a copy of its files.
+
+MIT License
+
+Copyright (c) 2026 Wasi Master
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

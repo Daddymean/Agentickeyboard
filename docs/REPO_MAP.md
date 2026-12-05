@@ -5,11 +5,11 @@ Read at session start (with [DECISIONS.md](DECISIONS.md)) instead of exploring t
 | Path | What it is |
 |---|---|
 | `app/` | `:app`, the IME and companion app. Package `io.github.daddymean.agentickeyboard` |
-| `app/.../service/AgenticKeyboardService.kt` | InputMethodService hosting the Compose keyboard |
+| `app/.../service/AgenticKeyboardService.kt` | InputMethodService hosting the Compose keyboard. Sets `FLAG_SECURE` on the IME window in a sensitive editor. |
 | `app/.../ui/` | Keyboard UI: `AgenticKeyboardLayout.kt` (one large composable) with its buttons and result views in `KeyboardLayoutParts.kt`; `KeyboardViewModel.kt` (one large class) with its state types in `KeyboardUiModels.kt`. Read the two large ones in slices. Theme |
 | `app/.../network/` | Retrofit client, Gemini request/response, `GeminiManager` |
 | `app/.../db/` | Room entities, DAOs, repository |
-| `app/.../util/` | Swipe decoder, `KeyboardSettings`, personal-model serializer |
+| `app/.../util/` | Swipe decoder, `KeyboardSettings`, personal-model serializer, `EditorPrivacy` (sensitive editors, IME-window FLAG_SECURE decision, privateImeOptions `noPersonalizedLearning`) |
 | `app/.../twin/` | AI legacy twin: store, cipher, vault, learning filter; `capsule/`, `consent/`, `deadman/`, `export/`, `journal/`, `memory/` |
 | `app/.../*Activity.kt` | Screens: Main, Journal, Twin*, DeadMan, SnippetVault, ClipboardHistory, ConversationCapture |
 | `app/.../*Tab.kt`, `MainScreenComponents.kt` | The companion app's tabs (`PlaygroundTab`, `ShortcutsTab`, `ExportTab` = Style Hub and settings, `SetupTab`) and their shared rows and cards; `MainActivity.kt` only hosts them |
