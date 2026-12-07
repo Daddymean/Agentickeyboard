@@ -804,6 +804,9 @@ class AgenticKeyboardService : InputMethodService(), LifecycleOwner, ViewModelSt
         // snapshot can cover only part of the document, so planning it here
         // would select the snapshot and quietly leave the rest unselected.
         if (command == SelectionCommand.SelectAll) {
+            // Never select the whole field while an AI request runs: a result applied
+            // over that selection would replace the whole field, not the text asked about.
+            if (viewModel.isAiRunning) return
             twinSession.markOwnDelete(System.currentTimeMillis())
             ic.performContextMenuAction(android.R.id.selectAll)
             syncEditorText()

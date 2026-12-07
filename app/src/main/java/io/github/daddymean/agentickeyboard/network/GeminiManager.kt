@@ -1,7 +1,9 @@
 package io.github.daddymean.agentickeyboard.network
 
 import io.github.daddymean.agentickeyboard.BuildConfig
+import io.github.daddymean.agentickeyboard.util.AiResultGuard
 import io.github.daddymean.agentickeyboard.util.OnDeviceAi
+import io.github.daddymean.agentickeyboard.util.OnDeviceEngineKind
 import io.github.daddymean.agentickeyboard.util.OnDeviceAiRouter
 import io.github.daddymean.agentickeyboard.util.OnDeviceAiStatus
 import io.github.daddymean.agentickeyboard.util.OnDeviceTone
@@ -352,19 +354,42 @@ object GeminiManager {
      */
     suspend fun offlineGrammarFix(text: String): GrammarCorrectionResponse = OnDeviceAiRouter.route(
         onDeviceAi,
-        onDevice = { ai ->
-            ai.proofread(text)?.let { corrected ->
-                val changed = corrected.trim() != text.trim()
-                GrammarCorrectionResponse(
-                    original = text,
-                    corrected = corrected,
-                    explanation = if (changed) "Corrected on-device (Gemini Nano)." else "No errors found on-device.",
-                    correctionsCount = if (changed) countWordChanges(text, corrected) else 0
-                )
-            }
-        },
+        onDevice = { ai -> onDeviceGrammar(ai, text) },
         fallback = { getOfflineGrammarFix(text) }
     )
+
+    private suspend fun onDeviceGrammar(ai: OnDeviceAi, text: String): GrammarCorrectionResponse? =
+        // Vetted again here for providers that are not the cascade: thinking and
+        // preamble text stripped, a cut-off answer dropped.
+        AiResultGuard.vet(text, ai.proofread(text))?.let { corrected ->
+            val changed = corrected.trim() != text.trim()
+            GrammarCorrectionResponse(
+                original = text,
+                corrected = corrected,
+                explanation = if (changed) "Corrected on-device (Gemini Nano)." else "No errors found on-device.",
+                correctionsCount = if (changed) countWordChanges(text, corrected) else 0
+            )
+        }
+
+    /**
+     * As-you-type proofread, on-device only. Runs the on-device cascade (Gemini
+     * Nano first, then local Gemma) and returns null when nothing usable came
+     * back: no heuristic guess, and never a cloud call. A privacy-blocked field
+     * returns null before any engine is touched.
+     */
+    suspend fun onDeviceProofreadOrNull(text: String): GrammarCorrectionResponse? {
+        if (privacyBlocked) return null
+        return OnDeviceAiRouter.route<GrammarCorrectionResponse?>(
+            onDeviceAi,
+            onDevice = { ai -> onDeviceGrammar(ai, text) },
+            fallback = { null }
+        )
+    }
+
+    /** Which on-device engine would take the next proofread; sizes the debounce. Runs no model. */
+    fun plannedProofreadEngine(): OnDeviceEngineKind =
+        if (privacyBlocked) OnDeviceEngineKind.NONE
+        else onDeviceAi?.plannedTaskEngine() ?: OnDeviceEngineKind.NONE
 
     /** Offline summary: on-device summarization when available, else heuristic. */
     suspend fun offlineSummary(text: String): String = OnDeviceAiRouter.route(
@@ -417,7 +442,11 @@ object GeminiManager {
      */
     suspend fun offlineRewrite(text: String, targetTone: String): String = OnDeviceAiRouter.route(
         onDeviceAi,
-        onDevice = { ai -> OnDeviceAi.toneFor(targetTone)?.let { tone -> ai.rewrite(text, tone) } },
+        onDevice = { ai ->
+            OnDeviceAi.toneFor(targetTone)?.let { tone ->
+                AiResultGuard.vet(text, ai.rewrite(text, tone), AiResultGuard.expectationForRewrite(targetTone))
+            }
+        },
         fallback = { getOfflineRewrite(text, targetTone) }
     )
 

@@ -14,7 +14,8 @@ change (previously 2500 ms). An already available hint is reused by Fix Grammar.
 Typing invalidates old hints, switching editors cancels work, and cancelled cloud
 proofreads do not start offline inference. This is a cloud-request frequency change for users who already opted into
 proofreading: shorter pauses can dispatch more drafts than the previous delay.
-The setting remains off by default and sensitive/offline guards remain.
+The setting remains off by default and the sensitive-field guards remain. Since 2026-12-06 the check tries the on-device engines first and
+also runs in offline mode (on-device only, never the cloud); local Gemma waits 2.5 s instead of 0.7 s.
 Network/model inference time still
 varies; this change reduces the scheduling delay, not a measured end-to-end SLA.
 
