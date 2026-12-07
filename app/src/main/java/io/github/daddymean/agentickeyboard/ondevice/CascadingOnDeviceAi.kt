@@ -1,6 +1,8 @@
 package io.github.daddymean.agentickeyboard.ondevice
 
+import io.github.daddymean.agentickeyboard.util.AiResultGuard
 import io.github.daddymean.agentickeyboard.util.OnDeviceAi
+import io.github.daddymean.agentickeyboard.util.OnDeviceEngineKind
 import io.github.daddymean.agentickeyboard.util.OnDeviceAiStatus
 import io.github.daddymean.agentickeyboard.util.OnDeviceTone
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,11 +40,32 @@ class CascadingOnDeviceAi(
         return nanoStatus
     }
 
-    override suspend fun proofread(text: String): String? = cascade(task = true) { it.proofread(text) }
+    /**
+     * Which engine the cascade would try first for a task request right now,
+     * by the same rule as [cascade] (privacy block first, Nano first). Runs no model.
+     */
+    override fun plannedTaskEngine(): OnDeviceEngineKind {
+        val ctx = context().copy(nanoStatus = nano.status.value)
+        return when (OnDeviceEngineRouter.decide(ctx)) {
+            OnDeviceEngineRouter.Engine.NANO -> OnDeviceEngineKind.NANO
+            OnDeviceEngineRouter.Engine.LOCAL_GEMMA -> OnDeviceEngineKind.LOCAL_GEMMA
+            OnDeviceEngineRouter.Engine.EXISTING -> OnDeviceEngineKind.NONE
+        }
+    }
+
+    // A cut-off, thinking-only or empty answer counts as a failed attempt, so the
+    // router tries the other on-device engine instead of surfacing it.
+    override suspend fun proofread(text: String): String? =
+        cascade(task = true) { AiResultGuard.vet(text, it.proofread(text)) }
 
     override suspend fun rewrite(text: String, tone: OnDeviceTone): String? =
         cascade(task = true, preferLocalIfReady = true, surfaceUnavailable = true) {
-            it.rewrite(text, tone)
+            val expectation = if (tone == OnDeviceTone.SHORTEN) {
+                AiResultGuard.LengthExpectation.MAY_SHRINK
+            } else {
+                AiResultGuard.LengthExpectation.KEEP
+            }
+            AiResultGuard.vet(text, it.rewrite(text, tone), expectation)
         }
 
     override suspend fun summarize(text: String): String? = cascade(task = true) { it.summarize(text) }

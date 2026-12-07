@@ -16,6 +16,9 @@ import io.github.daddymean.agentickeyboard.db.WritingLog
 import io.github.daddymean.agentickeyboard.network.GeminiManager
 import io.github.daddymean.agentickeyboard.network.GrammarCorrectionResponse
 import io.github.daddymean.agentickeyboard.network.ToneAnalysisResponse
+import io.github.daddymean.agentickeyboard.util.AiApplyGuard
+import io.github.daddymean.agentickeyboard.util.AiResultGuard
+import io.github.daddymean.agentickeyboard.util.ProofreadPolicy
 import io.github.daddymean.agentickeyboard.util.QuickAnswers
 import io.github.daddymean.agentickeyboard.util.CtrlLatch
 import io.github.daddymean.agentickeyboard.util.EditorPrivacy
@@ -76,6 +79,9 @@ class KeyboardViewModel(
     companion object {
         /** Characters of an AI result shown in the where/what apply confirm. */
         const val AI_APPLY_PREVIEW_CHARS = 60
+
+        /** Shown when a model result is empty or looks cut off (see AiResultGuard). */
+        const val INCOMPLETE_RESULT_MESSAGE = "The result looked incomplete — try again"
         private const val PERSONAL_WORD_MIN_COUNT = 3
         private val NON_ALPHA_REGEX = "[^a-zA-Z]".toRegex()
         private val WHITESPACE_REGEX = "\\s+".toRegex()
@@ -585,10 +591,29 @@ class KeyboardViewModel(
      * Starts a foreground AI action. [source] is the editor text the result will
      * be applied over; Apply refuses once the draft no longer matches it.
      */
-    private fun launchAi(source: String? = null, block: suspend () -> Unit) {
+    private fun launchAi(
+        source: String? = null,
+        draftBound: Boolean = false,
+        block: suspend () -> Unit
+    ) {
         _voiceMatch.value = null
+        // One generation at a time: the background proofread yields to this action.
+        proofreadJob?.cancel()
+        // Grammar and rewrite results describe the draft as it was when asked.
+        draftBoundRequest = if (draftBound) _inputText.value else null
         aiSession.launch(source) { block() }
     }
+
+    /** Draft text a running grammar or rewrite request was made for; null when none is bound. */
+    private var draftBoundRequest: String? = null
+
+    /** True when the draft changed (beyond trailing space) since the running request began. */
+    private fun draftChangedSinceRequest(): Boolean =
+        draftBoundRequest?.let { AiApplyGuard.isStale(it, _inputText.value) } == true
+
+    /** True while a foreground AI request is in flight. The IME refuses select-all meanwhile. */
+    val isAiRunning: Boolean
+        get() = aiSession.currentState == AiPanelState.Loading
 
     /** Editor text the shown result was generated from (see AiApplyGuard). */
     val aiResultSource: String?
@@ -648,6 +673,11 @@ class KeyboardViewModel(
         if (text == lastSyncedText) return
         lastSyncedText = text
         _inputText.value = text
+        // New input makes a running grammar/rewrite result stale: cancel it. (A
+        // native Gemma call cannot be aborted; its late result is discarded.)
+        if (draftBoundRequest != null && aiSession.currentState == AiPanelState.Loading && draftChangedSinceRequest()) {
+            aiSession.cancel()
+        }
         updatePredictiveSuggestions(text)
         scheduleProofread(text)
     }
@@ -1571,26 +1601,61 @@ class KeyboardViewModel(
 
     // --- Background proofread (opt-in) ------------------------------------------
 
+    /**
+     * As-you-type proofread (opt-in). Routing and gates live in [ProofreadPolicy].
+     *
+     * On-device engines run first (Gemini Nano, then local Gemma through the same
+     * cascade the foreground actions use), so it works in offline mode. Offline mode
+     * never reaches the cloud; with offline mode off, the cloud check is only the
+     * fallback when no on-device engine gave a usable answer. Every gate that blocks
+     * AI elsewhere blocks this: sensitive, incognito, terminal, one-time-code and
+     * no-personalized-learning editors, and the twin privacy block. Nothing is logged.
+     *
+     * One generation at a time: a new keystroke cancels the waiting coroutine, and a
+     * foreground AI action cancels this one. A native Gemma call cannot be aborted;
+     * the engine keeps discarding its late result and reports busy until it ends, so
+     * the next request then skips Gemma rather than queueing a second call.
+     */
     private fun scheduleProofread(text: String) {
         proofreadJob?.cancel()
-        if (!_isProofreadEnabled.value || _isOfflineMode.value || _isSensitiveField.value) {
-            _proofreadHint.value = null
-            return
-        }
-        if (text.trim().length < 20) {
+        val route = proofreadRoute(text)
+        if (route == ProofreadPolicy.Route.NONE) {
             _proofreadHint.value = null
             return
         }
         if (_proofreadHint.value?.original == text) return
         _proofreadHint.value = null
         proofreadJob = viewModelScope.launch {
-            delay(700)
-            // Offline mode (or a secure field) may have started during the delay; the
-            // companion app promises nothing leaves the device once it is on.
-            if (_isOfflineMode.value || !_isProofreadEnabled.value || _isSensitiveField.value) return@launch
+            // Base wait first; only then ask which engine is next, so a burst of
+            // typing never touches the on-device stack.
+            delay(ProofreadPolicy.NANO_DEBOUNCE_MS)
+            val engine = withContext(Dispatchers.Default) { GeminiManager.plannedProofreadEngine() }
+            val extra = ProofreadPolicy.debounceMs(engine) - ProofreadPolicy.NANO_DEBOUNCE_MS
+            if (extra > 0) delay(extra)
+            // Gates may have closed during the wait (offline mode, a secure field,
+            // the setting, a foreground action that now owns the engine).
+            if (proofreadRoute(text) == ProofreadPolicy.Route.NONE) return@launch
+            if (aiSession.currentState == AiPanelState.Loading) return@launch
             try {
-                val result = GeminiManager.fixGrammar(text, getPersonalizationContext())
-                if (_inputText.value != text || _isSensitiveField.value || !_isProofreadEnabled.value || _isOfflineMode.value) return@launch
+                var result = withContext(Dispatchers.Default) { GeminiManager.onDeviceProofreadOrNull(text) }
+                var fromCloud = false
+                if (result == null && proofreadRoute(text) == ProofreadPolicy.Route.ON_DEVICE_THEN_CLOUD) {
+                    val cloud = GeminiManager.fixGrammar(text, getPersonalizationContext())
+                    result = AiResultGuard.vet(text, cloud.corrected)?.let { cloud.copy(corrected = it) }
+                    fromCloud = true
+                }
+                if (result == null || !ProofreadPolicy.mayPublish(
+                        enabled = _isProofreadEnabled.value,
+                        sensitiveField = _isSensitiveField.value,
+                        privacyBlocked = GeminiManager.privacyBlocked,
+                        requestedText = text,
+                        currentText = _inputText.value,
+                        fromCloud = fromCloud,
+                        offlineMode = _isOfflineMode.value
+                    )
+                ) {
+                    return@launch
+                }
                 _proofreadHint.value = if (result.correctionsCount > 0 && result.corrected.isNotBlank() && result.corrected != text) {
                     result.copy(original = text)
                 } else {
@@ -1603,6 +1668,14 @@ class KeyboardViewModel(
             }
         }
     }
+
+    private fun proofreadRoute(text: String): ProofreadPolicy.Route = ProofreadPolicy.route(
+        enabled = _isProofreadEnabled.value,
+        sensitiveField = _isSensitiveField.value,
+        privacyBlocked = GeminiManager.privacyBlocked,
+        offlineMode = _isOfflineMode.value,
+        text = text
+    )
 
     /** Surfaces the background proofread result as an actionable correction. */
     fun promoteProofreadHint() {
@@ -1628,15 +1701,24 @@ class KeyboardViewModel(
             return
         }
         aiSession.setRegenerateAction { fixGrammar(text, bypassCache = true) }
-        launchAi(text) {
+        launchAi(text, draftBound = true) {
             try {
                 // Incorporate personalization preferences inside grammar suggestions
                 val personalization = getPersonalizationContext()
-                val result = if (_isOfflineMode.value) {
+                val raw = if (_isOfflineMode.value) {
                     GeminiManager.offlineGrammarFix(text)
                 } else {
                     GeminiManager.fixGrammar(text, personalization, bypassCache)
                 }
+                // The draft moved on while the model worked: drop the result.
+                if (draftChangedSinceRequest()) return@launchAi
+                // Strip thinking/preamble; refuse an answer that lost much of the text.
+                val vetted = AiResultGuard.vet(text, raw.corrected)
+                if (vetted == null) {
+                    publishAiPanel(aiPanelNotice(INCOMPLETE_RESULT_MESSAGE))
+                    return@launchAi
+                }
+                val result = raw.copy(corrected = vetted)
                 publishAiPanel(AiPanelState.Grammar(result))
 
                 // On-device learning: auto-extract spelling correction rules!
@@ -1791,18 +1873,34 @@ class KeyboardViewModel(
     }
 
     /**
+     * Cleans a rewrite result and refuses one that is empty or, for tones that keep
+     * the size, cut off. The heuristic placeholder ("[Offline: ...]") passes through
+     * so the existing unavailable-state wording still shows.
+     */
+    private fun vetRewrite(input: String, instruction: String, raw: String): String? {
+        if (raw.startsWith("[Offline:", ignoreCase = true)) return raw
+        return AiResultGuard.vet(input, raw, AiResultGuard.expectationForRewrite(instruction))
+    }
+
+    /**
      * Rewrite text to match the selected style persona
      */
     fun rewriteTone(text: String, bypassCache: Boolean = false) {
         if (text.isBlank() || _isSensitiveField.value) return
         aiSession.setRegenerateAction { rewriteTone(text, bypassCache = true) }
-        launchAi(text) {
+        launchAi(text, draftBound = true) {
             try {
                 val targetTone = effectivePersona()
-                val result = if (_isOfflineMode.value) {
+                val raw = if (_isOfflineMode.value) {
                     GeminiManager.offlineRewrite(text, targetTone)
                 } else {
                     GeminiManager.rewriteWithTone(text, targetTone, getPersonalizationContext(), _isVoiceLockEnabled.value, bypassCache)
+                }
+                if (draftChangedSinceRequest()) return@launchAi
+                val result = vetRewrite(text, targetTone, raw)
+                if (result == null) {
+                    publishAiPanel(aiPanelNotice(INCOMPLETE_RESULT_MESSAGE))
+                    return@launchAi
                 }
                 publishAiPanel(AiPanelState.Rewrite(result, text, targetTone))
             } catch (e: CancellationException) {
@@ -1826,12 +1924,18 @@ class KeyboardViewModel(
     ) {
         if (text.isBlank() || _isSensitiveField.value) return
         aiSession.setRegenerateAction { rewriteWithStyle(text, styleInstruction, bypassCache = true, source = source) }
-        launchAi(source) {
+        launchAi(source, draftBound = true) {
             try {
-                val result = if (_isOfflineMode.value) {
+                val raw = if (_isOfflineMode.value) {
                     GeminiManager.offlineRewrite(text, styleInstruction)
                 } else {
                     GeminiManager.rewriteWithTone(text, styleInstruction, getPersonalizationContext(), _isVoiceLockEnabled.value, bypassCache)
+                }
+                if (draftChangedSinceRequest()) return@launchAi
+                val result = vetRewrite(text, styleInstruction, raw)
+                if (result == null) {
+                    publishAiPanel(aiPanelNotice(INCOMPLETE_RESULT_MESSAGE))
+                    return@launchAi
                 }
                 publishAiPanel(AiPanelState.Rewrite(result, source, styleInstruction))
             } catch (e: CancellationException) {

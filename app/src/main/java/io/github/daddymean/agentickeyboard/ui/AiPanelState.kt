@@ -63,3 +63,6 @@ sealed interface AiPanelState {
  */
 internal fun aiPanelError(prefix: String, error: Throwable): AiPanelState.Error =
     AiPanelState.Error("$prefix: ${SafeLog.errorName(error)}")
+
+/** A fixed, user-facing message with no error or user text in it (e.g. a refused model result). */
+internal fun aiPanelNotice(message: String): AiPanelState.Error = AiPanelState.Error(message)

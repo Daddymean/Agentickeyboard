@@ -26,6 +26,9 @@ enum class OnDeviceAiStatus {
  */
 enum class OnDeviceTone { SHORTEN, ELABORATE, FRIENDLY, PROFESSIONAL }
 
+/** Which on-device engine would take the next request. Never user text. */
+enum class OnDeviceEngineKind { NANO, LOCAL_GEMMA, NONE }
+
 /**
  * Minimal on-device text-AI surface for the offline path. Implementations must
  * return null (or throw) on any failure; callers treat both as "fall back to the
@@ -61,6 +64,14 @@ interface OnDeviceAi {
      * paths. Returns the model's text, or null on empty/failed output.
      */
     suspend fun generate(prompt: String): String?
+
+    /**
+     * The engine the next task request (proofread / rewrite / summarize) would
+     * try first. Used only to size the background proofread debounce; it never
+     * runs a model. A single engine is Gemini Nano by definition.
+     */
+    fun plannedTaskEngine(): OnDeviceEngineKind =
+        if (status.value == OnDeviceAiStatus.AVAILABLE) OnDeviceEngineKind.NANO else OnDeviceEngineKind.NONE
 
     companion object {
         /**
