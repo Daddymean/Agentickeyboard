@@ -97,9 +97,52 @@ class AiResultGuardTest {
     }
 
     @Test
+    fun `a proofread correction of the users own first line is kept`() {
+        // "Here is" -> "Here are" still corresponds to the line the user wrote.
+        // The paragraph is long enough that dropping the line would still pass
+        // the 70% length guard, so vet must keep the corrected line itself.
+        val sentence = "We meet the team on monday, review the budget, and agree the next steps " +
+            "before the friday deadline so nobody is surprised by a late change."
+        val body = List(3) { sentence }.joinToString(" ")
+        val input = "Here is the plans:\n$body"
+        val corrected = "Here are the plans:\n" +
+            body.replace("monday", "Monday").replace("friday", "Friday")
+        assertFalse(AiResultGuard.isCutOff(input, corrected.substringAfter('\n')))
+        assertEquals(corrected, AiResultGuard.vet(input, corrected))
+
+        val typoBody = "The mesage covers the budget, the owners and the date we already agreed."
+        val typoInput = "Here is the mesage:\n$typoBody"
+        val typoFixed = "Here is the message:\nThe message covers the budget, the owners and the date we already agreed."
+        assertEquals(typoFixed, AiResultGuard.vet(typoInput, typoFixed))
+
+        // A missing apostrophe stops the line matching the preamble pattern, but it is still the user's line.
+        val apostropheInput = "Heres the plans:\n$body"
+        val apostropheFixed = "Here's the plans:\n$body"
+        assertEquals(apostropheFixed, AiResultGuard.clean(apostropheInput, apostropheFixed))
+    }
+
+    @Test
+    fun `model commentary is still removed when it only shares the opening words`() {
+        val input = "Here is the plan:\nBuy milk and eggs tomorrow morning before the shop closes"
+        val commentary = "Here is the corrected text:\n$input"
+        assertEquals(input, AiResultGuard.clean(input, commentary))
+    }
+
+    @Test
     fun `a code fence is unwrapped`() {
         assertEquals(fixed, AiResultGuard.clean(draft, "```\n$fixed\n```"))
         assertEquals(fixed, AiResultGuard.clean(draft, "```text\n$fixed\n```"))
+    }
+
+    @Test
+    fun `a preamble in front of a fenced answer is removed in one pass`() {
+        // Cloud grammar and rewrite vet once. The fence is not at the start, so
+        // it has to come off in that same pass, after the preamble is gone.
+        val raw = "Here is the corrected text:\n```text\n$fixed\n```"
+        assertEquals(fixed, AiResultGuard.clean(draft, raw))
+        assertEquals(fixed, AiResultGuard.vet(draft, raw))
+        val quoted = "Sure! Here's the proofread version:\n\n```\n\"$fixed\"\n```"
+        assertEquals(fixed, AiResultGuard.clean(draft, quoted))
     }
 
     @Test
