@@ -26,6 +26,7 @@ import io.github.daddymean.agentickeyboard.util.ProsodyFeatures
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.Executor
@@ -570,7 +571,27 @@ interface UserVocabularyDao {
 
     @Query("DELETE FROM user_vocabulary WHERE word = :word")
     suspend fun deleteWord(word: String): Int
+
+    /** Same rows, order and columns as [getTopVocabulary], read once. */
+    @Query("SELECT * FROM user_vocabulary ORDER BY count DESC LIMIT 150")
+    suspend fun getTopVocabularyOnce(): List<UserVocabulary>
+
+    /**
+     * LAB-020: sums over the rows [getTopVocabulary] returns (the same subquery, so the same
+     * rows), a fraction of a kilobyte instead of 150 words. A typed word writes to the table and
+     * Room re-runs every observed query, but most words typed are not in the top 150, and those
+     * writes leave the list as it was.
+     */
+    @Query(
+        "SELECT COUNT(*) AS n, COALESCE(SUM(rowid), 0) AS rowSum, COALESCE(SUM(count), 0) AS countSum, " +
+            "COALESCE(SUM(lastUsed), 0) AS usedSum, COALESCE(SUM(count * rowid), 0) AS countRowSum " +
+            "FROM (SELECT rowid AS rowid, count, lastUsed FROM user_vocabulary ORDER BY count DESC LIMIT 150)"
+    )
+    fun getTopVocabularySignature(): Flow<TopVocabularySignature>
 }
+
+/** See [UserVocabularyDao.getTopVocabularySignature]. */
+data class TopVocabularySignature(val n: Int, val rowSum: Long, val countSum: Long, val usedSum: Long, val countRowSum: Long)
 
 @Dao
 interface WordProsodyDao {
@@ -1163,6 +1184,32 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
     val allSavedSnippets: Flow<List<SavedSnippet>> get() = switching { it.savedSnippetDao().getAll() }
     val allClipboardHistory: Flow<List<ClipboardHistoryItem>> get() = switching { it.clipboardHistoryDao().getAll() }
 
+    /**
+     * Emits the same lists as [topVocabulary], but re-reads the 150 rows only when a signature of
+     * them changes (see [UserVocabularyDao.getTopVocabularySignature]), not after every write to
+     * the table. A write to a word outside the top 150 that stays outside leaves it unchanged.
+     *
+     * The signature is sums, so two simultaneous changes that cancel in every sum would be missed
+     * (for example two top words swapping counts and last-used times between invalidations);
+     * the list is therefore also re-read when [safetyRefreshMs] has passed since the last read.
+     */
+    fun topVocabularyOnChange(safetyRefreshMs: Long = TOP_VOCABULARY_SAFETY_REFRESH_MS): Flow<List<UserVocabulary>> =
+        switching { db ->
+            val dao = db.userVocabularyDao()
+            flow {
+                var last: TopVocabularySignature? = null
+                var readAt = 0L
+                dao.getTopVocabularySignature().collect { signature ->
+                    val now = System.nanoTime()
+                    if (last == null || signature != last || (now - readAt) / 1_000_000 >= safetyRefreshMs) {
+                        last = signature
+                        emit(dao.getTopVocabularyOnce())
+                        readAt = now
+                    }
+                }
+            }
+        }
+
     suspend fun insertShortcut(shortcut: ShortcutTemplate) {
         db.shortcutDao().insertShortcut(shortcut)
     }
@@ -1571,6 +1618,9 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
     }
 
     companion object {
+        /** LAB-020: longest the top-vocabulary list may go without being re-read while the user types. */
+        const val TOP_VOCABULARY_SAFETY_REFRESH_MS = 30_000L
+
         /** Headroom under SQLITE_MAX_VARIABLE_NUMBER (999 before SQLite 3.32 / API 30). */
         private const val MAX_BIND_ARGS = 900
 
