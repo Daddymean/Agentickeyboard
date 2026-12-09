@@ -1651,6 +1651,8 @@ class KeyboardViewModel(
         val window = ProofreadWindow.plan(proofreadCleanText, text)
         _proofreadHint.value = null
         if (window == null) return
+        // Durations only (LatencyMeter): no text, never the cloud path.
+        val keyAt = System.nanoTime()
         proofreadJob = viewModelScope.launch {
             // Base wait first; only then ask which engine is next, so a burst of
             // typing never touches the on-device stack.
@@ -1663,9 +1665,12 @@ class KeyboardViewModel(
             if (proofreadRoute(text) == ProofreadPolicy.Route.NONE) return@launch
             if (aiSession.currentState == AiPanelState.Loading) return@launch
             try {
-                var result = withContext(Dispatchers.Default) {
+                val modelAt = System.nanoTime()
+                val onDevice = withContext(Dispatchers.Default) {
                     GeminiManager.onDeviceProofreadOrNull(window.of(text))
-                }?.let { found ->
+                }
+                val modelNanos = System.nanoTime() - modelAt
+                var result = onDevice?.let { found ->
                     // The window's answer, put back into the whole draft.
                     found.copy(
                         original = text,
@@ -1689,6 +1694,10 @@ class KeyboardViewModel(
                     )
                 ) {
                     return@launch
+                }
+                if (!fromCloud) {
+                    LatencyMeter.record(LatencyMeter.Metric.PROOFREAD_MODEL, modelNanos)
+                    LatencyMeter.record(LatencyMeter.Metric.PROOFREAD_HINT, System.nanoTime() - keyAt)
                 }
                 val changed = result.correctionsCount > 0 && result.corrected.isNotBlank() && result.corrected != text
                 _proofreadHint.value = if (changed) result.copy(original = text) else null
