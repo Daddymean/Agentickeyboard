@@ -8,6 +8,7 @@ import io.github.daddymean.agentickeyboard.db.AppDatabase
 import io.github.daddymean.agentickeyboard.db.KeyboardRepository
 import io.github.daddymean.agentickeyboard.network.GeminiManager
 import io.github.daddymean.agentickeyboard.util.OnDeviceAi
+import io.github.daddymean.agentickeyboard.util.ProofreadChunks
 import io.github.daddymean.agentickeyboard.util.OnDeviceAiStatus
 import io.github.daddymean.agentickeyboard.util.OnDeviceEngineKind
 import io.github.daddymean.agentickeyboard.util.OnDeviceTone
@@ -236,5 +237,69 @@ class ProofreadWindowViewModelTest {
         type("Hi")
         type("$a $b $c")
         assertEquals(listOf("$a $b", "$a $b $c"), ai.inputs)
+    }
+
+    // --- LAT-003: a long first check goes in short chunks ---------------------------
+
+    private val longDraft = (1..16).joinToString(" ") {
+        "I recieve the mesage number $it from Dana yesterday and replyed to it right away."
+    }
+
+    @Test
+    fun `a long first check is sent in chunks and the answers are joined`() {
+        type(longDraft)
+        assertEquals(true, ai.inputs.size >= 3)
+        assertEquals(true, ai.inputs.all { it.length <= ProofreadChunks.TARGET_CHARS + 90 })
+        val hint = vm.proofreadHint.value
+        assertNotNull(hint)
+        assertEquals(longDraft, hint!!.original)
+        assertEquals(longDraft.replace("recieve", "receive").replace("mesage", "message"), hint.corrected)
+        assertEquals(32, hint.correctionsCount)
+    }
+
+    @Test
+    fun `a long draft that checks clean is remembered, then only the new sentence is sent`() {
+        val clean = longDraft.replace("recieve", "receive").replace("mesage", "message")
+        type(clean)
+        assertNull(vm.proofreadHint.value)
+        val before = ai.inputs.size
+        type("$clean They are going to bring their own snacks.")
+        assertEquals(listOf("They are going to bring their own snacks."), ai.inputs.drop(before))
+    }
+
+    @Test
+    fun `a chunk with no answer gives no hint and nothing is marked clean`() {
+        val clean = longDraft.replace("recieve", "receive").replace("mesage", "message")
+        var call = 0
+        val flaky = object : OnDeviceAi by ai {
+            override suspend fun proofread(text: String): String? {
+                ai.inputs += text
+                return if (++call == 2) "x" else text
+            }
+        }
+        GeminiManager.onDeviceAi = flaky
+        type(clean)
+        assertNull(vm.proofreadHint.value)
+        GeminiManager.onDeviceAi = ai
+        val before = ai.inputs.size
+        type("$clean More words here to check.")
+        // Not clean: the whole draft again, in chunks.
+        assertEquals(true, ai.inputs.drop(before).size >= 3)
+    }
+
+    @Test
+    fun `a gate closing between chunks stops the remaining chunks`() {
+        var call = 0
+        val closing = object : OnDeviceAi by ai {
+            override suspend fun proofread(text: String): String? {
+                ai.inputs += text
+                if (++call == 1) GeminiManager.privacyBlocked = true
+                return text
+            }
+        }
+        GeminiManager.onDeviceAi = closing
+        type(longDraft)
+        assertEquals(1, ai.inputs.size)
+        assertNull(vm.proofreadHint.value)
     }
 }

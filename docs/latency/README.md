@@ -37,3 +37,17 @@ Real Gemma on the box, the sixth pause (`before_after.py`, median of 5): whole d
 ## Phone measurement (LAT-002)
 
 The dashboard (companion app, usage tab) now has an "As-you-type proofread, on-device" row: **Model call** (one on-device proofread call) and **Key to hint** (last keystroke to the result, debounce included), each as typical / slow milliseconds. Durations only, in memory, on-device answers only. To get phone numbers: turn on as-you-type proofread, type a few paragraphs with pauses, read the row. The debounce constants (Nano 0.7 s, Gemma 2.5 s) are **not** changed until those numbers exist; with the windowed check a Gemma call on a short window may justify a shorter Gemma debounce.
+
+## Long first check in chunks (LAT-003)
+
+Measured premise, corrected: Gemma does **not** cut off a long proofread (see the correction above), so the aim is not to dodge truncated answers. What a long draft costs is one long, uninterruptible call: time is linear in what is sent (0.35 s + 9 ms per character), the native call cannot be aborted so typing during it keeps the engine busy for all of it, and Gemma's `GemmaGenerateGuard` timeout is 20 s. A phone at half the box speed (an assumption: phone speed is `not_run`; the vendor card lists a Pixel 8a at about 15 decode tokens/s against about 25 here) reaches 20 s at about 1,070 characters.
+
+`ProofreadChunks` splits text over 600 characters into chunks of about 300 characters (closing at sentence edges, then spaces; a short last chunk is joined to the one before). The view model sends them one after another, checks every gate again between chunks (a closed gate stops the rest), joins the answers, and treats one chunk with no answer as no answer, so nothing unchecked is marked clean. The cloud fallback still gets the whole draft.
+
+| 1,168-character first check | One call | Chunks (283, 287, 291, 226, 77) |
+|---|---:|---:|
+| Model calls | 1 | 5 |
+| Longest uninterruptible call, real Gemma on the box (`chunked.py`, 3 runs) | 10.8 to 11.6 s | 3.0 to 3.1 s |
+| Total model time, same runs | 10.8 to 11.6 s | 11.3 to 11.7 s (about 4% more: 0.35 s fixed cost per call) |
+| Output | 1,194 chars | 1,188 chars (not byte-identical; 6 characters shorter; not scored for quality) |
+| Benchmark (`ProofreadLatencyBenchmark`, call sizes) | [1168] | [283, 287, 291, 226, 77] |
