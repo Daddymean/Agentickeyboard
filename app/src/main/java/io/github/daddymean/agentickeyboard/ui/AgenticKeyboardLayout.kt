@@ -309,7 +309,7 @@ fun AgenticKeyboardLayout(
         for (request in swipePreviewRequests) {
             val best = withContext(Dispatchers.Default) {
                 LatencyMeter.time(LatencyMeter.Metric.SWIPE) {
-                    SwipeToTypeEngine.getSwipeWordMatches(request.path, request.vocabulary).firstOrNull()
+                    SwipeToTypeEngine.getBestSwipeWord(request.path, request.vocabulary) // LAB-018: no sort, no list
                 }
             }
             if (request.swipeId == swipeId && swipePathPoints.size > 1) liveSwipePreviewWord = best
