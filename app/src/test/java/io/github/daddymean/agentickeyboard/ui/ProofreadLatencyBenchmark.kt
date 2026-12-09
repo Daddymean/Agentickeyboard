@@ -71,6 +71,25 @@ class ProofreadLatencyBenchmark {
         "Thanks for sending the photoes, they look grate and the family loved them."
     )
 
+    private val longDraft = listOf(
+        "I recieve the mesage from Dana yesterday and replyed to it right away.",
+        "We was thinking about moving the meating to thursday becuase of the dentist.",
+        "Their going to bring there own snaks to the park on saturday.",
+        "Please let me know if you can make it, I dont want to book untill I know.",
+        "The kids has soccer practise at five thirty so we will need to leave erly.",
+        "Thanks for sending the photoes of the garden, they look grate.",
+        "Im not shure wether the hardware store is open on sunday, so I will call frist.",
+        "Can you pick up some milk, eggs and bread on you're way home tonight?",
+        "My sister Maria are comming to visit next month with her two dogs.",
+        "The plumber said he would of fixed the leak by now but he ran out of parts.",
+        "Its been a long week and I realy need a quite weekend at home.",
+        "Grandma's birthday dinner is at seven, dont forget to bring the cake from the bakery.",
+        "He dont like the new schedual because it start so early in the morning.",
+        "We recieved the invoice for the roof repair and it was higher then expected.",
+        "Could you please send me the adress of the restraunt before friday afternoon?",
+        "The train was delayed by forty minutes so I missed the begining of the movie."
+    )
+
     private lateinit var vm: KeyboardViewModel
     private lateinit var ai: RecordingAi
 
@@ -176,6 +195,21 @@ class ProofreadLatencyBenchmark {
                 "${"%.1f".format(MODEL_FIXED_S + MODEL_S_PER_CHAR * last)} s for the last call; " +
                 "per-call sizes ${ai.inputLengths}"
         )
+        // 3. The first check of a long pasted draft (no clean text yet): what the model is given per call.
+        vm.setInputText("")
+        advance(100)
+        ai.inputLengths.clear()
+        val pasted = longDraft.joinToString(" ")
+        vm.setInputText(pasted)
+        advance(2_500)
+        val sizes = ai.inputLengths.toList()
+        println(
+            "LAT-003 first check of a pasted ${pasted.length}-char draft: ${sizes.size} model call(s), sizes $sizes; " +
+                "longest uninterruptible call estimate ${"%.1f".format(MODEL_FIXED_S + MODEL_S_PER_CHAR * (sizes.maxOrNull() ?: 0))} s, " +
+                "total estimate ${"%.1f".format(sizes.sumOf { MODEL_FIXED_S + MODEL_S_PER_CHAR * it })} s " +
+                "(Gemma 20 s timeout: a phone at half the box speed passes it above about ${(20.0 / 2 - MODEL_FIXED_S) / MODEL_S_PER_CHAR} chars)"
+        )
+
         val lastEstimate = MODEL_FIXED_S + MODEL_S_PER_CHAR * last
         println(
             "LAT-001 keystroke-to-suggestion for the last pause, Nano debounce 0.7 s + Gemma model estimate: " +
