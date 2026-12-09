@@ -1,18 +1,30 @@
-"""Gemma 4 E2B proofread latency vs input length, box CPU (x86_64, 4 threads), NOT a phone.
+"""Gemma 4 E2B proofread (20 DISTINCT sentences: repeated sentences make the model drop the repeats) latency vs input length, box CPU (x86_64, 4 threads), NOT a phone.
 Uses the app's exact proofread prompt (GemmaLitertEngine.promptForProofread) and sampler
 (top_k 10, top_p 0.9, temperature 0.2, seed 0). One Engine (as the app keeps one), a fresh
 Conversation per request, blocking send like the app. Synthetic text only."""
 import json, sys, time, statistics, os, litert_lm
 MODEL = "/workspace/hax/models/files/gemma-4-E2B-it.litertlm"
 S = [
- "I recieve the mesage yesterday and replyed to it right away.",
- "We was thinking about moving the meating to thursday becuase of the dentist apointment.",
- "Their going to bring there own snaks, which is definately a good idea.",
- "Please let me know if you can make it, I dont want to book the table untill I know.",
+ "I recieve the mesage from Dana yesterday and replyed to it right away.",
+ "We was thinking about moving the meating to thursday becuase of the dentist.",
+ "Their going to bring there own snaks to the park on saturday.",
+ "Please let me know if you can make it, I dont want to book untill I know.",
  "The kids has soccer practise at five thirty so we will need to leave erly.",
- "Thanks for sending the photoes, they look grate and the whole family loved them.",
- "Im not shure wether the store is open on sunday, so I will call frist.",
+ "Thanks for sending the photoes of the garden, they look grate.",
+ "Im not shure wether the hardware store is open on sunday, so I will call frist.",
  "Can you pick up some milk, eggs and bread on you're way home tonight?",
+ "My sister Maria are comming to visit next month with her two dogs.",
+ "The plumber said he would of fixed the leak by now but he ran out of parts.",
+ "Its been a long week and I realy need a quite weekend at home.",
+ "Grandma's birthday dinner is at seven, dont forget to bring the cake from the bakery.",
+ "He dont like the new schedual because it start so early in the morning.",
+ "We recieved the invoice for the roof repair and it was higher then expected.",
+ "Could you please send me the adress of the restraunt before friday afternoon?",
+ "The train was delayed by forty minutes so I missed the begining of the movie.",
+ "She has less friends at the new school but she seems much more happier.",
+ "I seen the notice about the parking changes on the community board yesterday.",
+ "Tell Jordan that the laptop charger is in the top drawer of the desk.",
+ "Next week we should definately plan the trip to the lake before it get cold.",
 ]
 def draft(n): return " ".join(S[i % len(S)] for i in range(n))
 def prompt(t): return ("Proofread the following English text. Fix grammar and spelling only. "
