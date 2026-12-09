@@ -14,15 +14,24 @@ class LocalSpelling(
 ) {
     private val core = clean(words)
     private val ranked = (core + clean(extraWords)).distinct()
+    private val coreSize = core.size
+    // LAB-017: word -> rank was a HashMap<String, Int> (an entry and a boxed Int per word,
+    // about 2 MB for 41,000 words). The sorted list below already carries the same
+    // information, so a lookup is a binary search over it and the map is gone.
     // Extra words rank well below the frequency list, so a frequent word wins a
     // close call ("speelng" → "spelling", not "speeding").
-    private val ranks = ranked.withIndex().associate { (i, word) ->
-        word to if (i < core.size) i else i + EXTRA_RANK_OFFSET
+    private val alphabetical: List<String>
+    private val alphabeticalRanks: IntArray
+    init {
+        val order = ranked.indices.sortedBy { ranked[it] } // temporary: not kept
+        alphabetical = order.map { ranked[it] }
+        alphabeticalRanks = IntArray(order.size) { rankAt(order[it]) }
     }
-    private val coreSize = core.size
+    private val ranks = WordRanks { word ->
+        val at = alphabetical.binarySearch(word)
+        if (at >= 0) alphabeticalRanks[at] else null
+    }
     private val knownOnly: Set<String> = knownOnly.map { it.lowercase() }.filterNot { it in ranks }.toSet()
-    private val alphabetical = ranked.sorted()
-    private val alphabeticalRanks = IntArray(alphabetical.size) { ranks.getValue(alphabetical[it]) }
     // The one-edit index (used where keyboard-aware correction is off) covers the
     // most frequent words only, to keep memory small with the extra words loaded.
     // LAB-005: packed (two IntArrays), same lookups as the old String -> List map.
@@ -157,6 +166,8 @@ class LocalSpelling(
 
     internal fun scoredCandidates(token: String, limit: Int, taps: List<TapOffset>? = null) =
         proximity.scored(token, taps, limit)
+
+    private fun rankAt(index: Int): Int = if (index < coreSize) index else index + EXTRA_RANK_OFFSET
 
     private fun prefixCompletions(token: String, limit: Int): List<String> {
         if (limit <= 0 || token.length !in 2..24 || token.any { it !in 'a'..'z' }) return emptyList()

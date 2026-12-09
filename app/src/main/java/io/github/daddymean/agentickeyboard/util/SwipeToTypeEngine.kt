@@ -24,14 +24,31 @@ object SwipeToTypeEngine {
     private val keyY = FloatArray(26) { keyCenters.getValue('a' + it).y }
 
     /** A frequency-ranked dictionary (most frequent first) and each word's rank. */
-    private class Loaded(val words: List<String>, val ranks: Map<String, Int>)
+    private class Loaded(val words: List<String>) {
+        // LAB-017: rank lookups binary-search a sorted copy of the references instead of
+        // holding a HashMap<String, Int> (an entry and a boxed Int per word).
+        private val sortedIndex: IntArray = words.indices.sortedBy { words[it] }.toIntArray()
+
+        /** The word's position in the frequency list, or null when it is not in it. */
+        fun rankOf(word: String): Int? {
+            var lo = 0
+            var hi = sortedIndex.size - 1
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                val at = sortedIndex[mid]
+                val c = words[at].compareTo(word)
+                if (c < 0) lo = mid + 1 else if (c > 0) hi = mid - 1 else return at
+            }
+            return null
+        }
+    }
 
     // Loaded from res/raw/wordlist.txt at app start. The small built-in list
     // below remains as a fallback (and keeps unit tests hermetic when no
     // dictionary has been loaded). Words and ranks are published together so the
     // decoder never pairs a new word list with the old ranks.
     @Volatile
-    private var loaded = Loaded(emptyList(), emptyMap())
+    private var loaded = Loaded(emptyList())
 
     /**
      * Installs a frequency-ranked dictionary (most frequent first). Passing an
@@ -44,7 +61,7 @@ object SwipeToTypeEngine {
             .distinct()
             .take(10_000)
             .toList()
-        loaded = Loaded(cleaned, cleaned.withIndex().associate { (i, w) -> w to i })
+        loaded = Loaded(cleaned)
     }
 
     private val defaultDictionary = listOf(
@@ -139,7 +156,7 @@ object SwipeToTypeEngine {
             firstY = FloatArray(words.size) { keyY[words[it].first() - 'a'] },
             lastX = FloatArray(words.size) { keyX[words[it].last() - 'a'] },
             lastY = FloatArray(words.size) { keyY[words[it].last() - 'a'] },
-            rankPenalty = FloatArray(words.size) { ((base.ranks[words[it]] ?: 0) / 10_000f) * 0.8f }
+            rankPenalty = FloatArray(words.size) { ((base.rankOf(words[it]) ?: 0) / 10_000f) * 0.8f }
         )
         cachedCandidates = built
         return built
