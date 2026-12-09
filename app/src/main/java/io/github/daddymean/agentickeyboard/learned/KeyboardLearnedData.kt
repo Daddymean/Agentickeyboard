@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import androidx.room.withTransaction
 import io.github.daddymean.agentickeyboard.db.AppDatabase
 import io.github.daddymean.agentickeyboard.db.KeyboardRepository
+import io.github.daddymean.agentickeyboard.db.WordLearningQueue
 import io.github.daddymean.agentickeyboard.db.refreshProsodyBaseline
 import io.github.daddymean.agentickeyboard.util.ClipboardCutoff
 import io.github.daddymean.agentickeyboard.util.KeyboardSettings
@@ -127,6 +128,7 @@ class KeyboardLearnedData(
     suspend fun deleteCounted(entry: KeyboardEntry): Map<KeyboardStore, Int> {
         val counts = when (entry.store) {
             KeyboardStore.WORDS -> secureTx {
+                WordLearningQueue.discard() // LAB-016: queued, unwritten counts must not come back
                 val gone = mapOf(
                     KeyboardStore.WORDS to db.userVocabularyDao().deleteWord(entry.key),
                     KeyboardStore.WORD_PAIRS to db.wordBigramDao().deleteWithWord(entry.key),
@@ -145,7 +147,10 @@ class KeyboardLearnedData(
         KeyboardStore.WORDS -> error("words are deleted with their pairs in deleteCounted")
         KeyboardStore.WORD_PAIRS -> {
             val (a, b) = splitPair(entry.key) ?: return 0
-            secureTx { db.wordBigramDao().delete(a, b) }
+            secureTx {
+                WordLearningQueue.discard() // LAB-016
+                db.wordBigramDao().delete(a, b)
+            }
         }
         KeyboardStore.CORRECTIONS -> secureTx {
             val id = entry.key.toIntOrNull() ?: return@secureTx 0
@@ -221,16 +226,22 @@ class KeyboardLearnedData(
         if (store == KeyboardStore.WORDS) {
             // Every next-word pair is made of learned words, so clearing words clears the pairs too
             // (#231 review blocker 2), like deleting one word drops its pairs.
-            suspend fun both(): Map<KeyboardStore, Int> = mapOf(
-                KeyboardStore.WORDS to db.userVocabularyDao().count().also { db.userVocabularyDao().clearAll() },
-                KeyboardStore.WORD_PAIRS to db.wordBigramDao().count().also { db.wordBigramDao().clearAll() },
-                KeyboardStore.TYPING_RHYTHM to clearRhythm(),
-            )
+            suspend fun both(): Map<KeyboardStore, Int> {
+                WordLearningQueue.discard() // LAB-016: queued, unwritten counts must not come back
+                return mapOf(
+                    KeyboardStore.WORDS to db.userVocabularyDao().count().also { db.userVocabularyDao().clearAll() },
+                    KeyboardStore.WORD_PAIRS to db.wordBigramDao().count().also { db.wordBigramDao().clearAll() },
+                    KeyboardStore.TYPING_RHYTHM to clearRhythm(),
+                )
+            }
             return if (inTx) both() else secureTx { both() }
         }
         return mapOf(store to when (store) {
             KeyboardStore.WORDS -> 0 // handled above
-            KeyboardStore.WORD_PAIRS -> room { db.wordBigramDao().count().also { db.wordBigramDao().clearAll() } }
+            KeyboardStore.WORD_PAIRS -> room {
+                WordLearningQueue.discard() // LAB-016
+                db.wordBigramDao().count().also { db.wordBigramDao().clearAll() }
+            }
             KeyboardStore.CORRECTIONS -> room { db.learnedCorrectionDao().count().also { db.learnedCorrectionDao().clearAll() } }
             KeyboardStore.WRITING_LOG -> room { db.writingLogDao().count().also { db.writingLogDao().clearAll() } }
             KeyboardStore.APP_STYLES -> room { db.appPersonaDao().clearAll() }

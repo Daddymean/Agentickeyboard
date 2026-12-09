@@ -138,8 +138,10 @@ class KeyboardViewModelHardeningTest {
         val viewModel = KeyboardViewModel(repo, settings).also { created += it }
         shadowOf(Looper.getMainLooper()).idle()
 
-        // Establish that commits write when learning stays allowed.
+        // Establish that commits write when learning stays allowed (LAB-016: counts are
+        // queued, then written together; hiding the keyboard writes at once).
         viewModel.onWordCommitted("xylophone")
+        viewModel.flushLearningNow()
         withTimeout(5_000) {
             while (repo.getWord("xylophone")?.count != 1) {
                 shadowOf(Looper.getMainLooper()).idle()
@@ -147,17 +149,11 @@ class KeyboardViewModelHardeningTest {
             }
         }
 
-        // Call from a background thread so viewModelScope.launch (Main.immediate)
-        // posts the coroutine instead of starting it on this (main) thread.
-        val started = java.util.concurrent.CountDownLatch(1)
-        Thread {
-            viewModel.onWordCommitted("quokka")
-            started.countDown()
-        }.also { it.start(); it.join(5_000) }
-        assertTrue("onWordCommitted did not return", started.await(0, java.util.concurrent.TimeUnit.SECONDS))
-
-        // Pause after the outer gate passed, before the posted coroutine runs.
+        // A word committed while learning is allowed, then learning is paused before the
+        // queued counts are written: they are dropped, not written.
+        viewModel.onWordCommitted("quokka")
         viewModel.setLearningPaused(true)
+        viewModel.flushLearningNow()
         shadowOf(Looper.getMainLooper()).idle()
         kotlinx.coroutines.delay(100)
         shadowOf(Looper.getMainLooper()).idle()

@@ -1228,6 +1228,7 @@ class AgenticKeyboardService : InputMethodService(), LifecycleOwner, ViewModelSt
     }
 
     override fun onWindowHidden() {
+        viewModel.flushLearningNow() // LAB-016
         inputViewShown = false
         clearIncomingMood()
         clearConversationContext()
@@ -1237,6 +1238,7 @@ class AgenticKeyboardService : InputMethodService(), LifecycleOwner, ViewModelSt
     }
 
     override fun onFinishInput() {
+        viewModel.flushLearningNow() // LAB-016: write the queued word counts before the process can be reclaimed
         editorMirror.invalidate() // LAB-009
         mirroredFor = null // drop the finished field's connection
         mirroredConnection = null

@@ -9,6 +9,7 @@ import dev.context.core.model.Snapshot
 import io.github.daddymean.agentickeyboard.db.AppPersona
 import io.github.daddymean.agentickeyboard.db.CustomCommand
 import io.github.daddymean.agentickeyboard.db.KeyboardRepository
+import io.github.daddymean.agentickeyboard.db.WordLearningQueue
 import io.github.daddymean.agentickeyboard.db.LearnedCorrection
 import io.github.daddymean.agentickeyboard.db.ShortcutTemplate
 import io.github.daddymean.agentickeyboard.db.UserVocabulary
@@ -41,6 +42,8 @@ import io.github.daddymean.agentickeyboard.util.VoiceMatchScorer
 import io.github.daddymean.agentickeyboard.util.VoiceSample
 import io.github.daddymean.agentickeyboard.util.VoiceVocabulary
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -83,6 +86,9 @@ class KeyboardViewModel(
         /** Shown when a model result is empty or looks cut off (see AiResultGuard). */
         const val INCOMPLETE_RESULT_MESSAGE = "The result looked incomplete — try again"
         private const val PERSONAL_WORD_MIN_COUNT = 3
+        /** LAB-016: how long learned-word counts wait in memory before one combined write. */
+        internal const val LEARNING_FLUSH_DELAY_MS = 2_000L
+        internal const val LEARNING_FLUSH_MAX_PENDING = 32
         private val NON_ALPHA_REGEX = "[^a-zA-Z]".toRegex()
         private val WHITESPACE_REGEX = "\\s+".toRegex()
         const val DEFAULT_PERSONA = "Match my history"
@@ -560,6 +566,11 @@ class KeyboardViewModel(
     }
 
     override fun onCleared() {
+        // LAB-016: the queue outlives this ViewModel; write what is waiting on a detached scope.
+        if (WordLearningQueue.pendingCount > 0) {
+            val repo = repository
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { runCatching { repo.flushWordLearning() } }
+        }
         aiSession.cancel()
         settings?.unregisterListener(prefsListener)
         super.onCleared()
@@ -874,7 +885,10 @@ class KeyboardViewModel(
     fun setLearningPaused(paused: Boolean) {
         _isLearningPaused.value = paused
         settings?.isLearningPaused = paused
-        if (paused) clearProsodyTrail()
+        if (paused) {
+            clearProsodyTrail()
+            WordLearningQueue.discard() // LAB-016: pausing also drops counts not yet written
+        }
     }
 
     /** LAB-015: "Learn typing rhythm". Turning it off erases stored rhythm and the in-memory trail. */
@@ -1139,23 +1153,50 @@ class KeyboardViewModel(
         val cleaned = rawWord.replace(NON_ALPHA_REGEX, "").lowercase()
         val previous = previousCommittedWord
         previousCommittedWord = if (cleaned.length in 2..24) cleaned else null
-        viewModelScope.launch {
-            // Re-check: learning may have been paused, or the field may have
-            // become sensitive, between the gate above and this write.
-            if (!isLearningAllowed()) return@launch
-            try {
-                if (cleaned.length > 2 && !STOP_WORDS.contains(cleaned)) {
-                    repository.recordWordUsage(cleaned)
-                }
-                // Stop words stay in bigrams: pairs like "on my" carry the signal
-                if (previous != null && cleaned.length >= 2) {
-                    repository.recordBigram(previous, cleaned)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Learning is best-effort; a storage error must not crash typing.
-            }
+        // LAB-016: the gate above has just passed, so the counts are queued here and written
+        // together a moment later (see WordLearningQueue) instead of two transactions per word.
+        val pending = repository.queueWordLearning(
+            word = cleaned.takeIf { it.length > 2 && !STOP_WORDS.contains(it) },
+            // Stop words stay in pairs: "on my" carries the signal.
+            pair = if (previous != null && cleaned.length >= 2) previous to cleaned else null
+        )
+        if (pending > 0) scheduleLearningFlush(pending)
+    }
+
+    private var learningFlushJob: Job? = null
+
+    /** Writes at the latest [LEARNING_FLUSH_DELAY_MS] after the first queued word, or at once when many are waiting. */
+    private fun scheduleLearningFlush(pending: Int) {
+        if (pending >= LEARNING_FLUSH_MAX_PENDING) {
+            flushLearningNow()
+            return
+        }
+        if (learningFlushJob?.isActive == true) return
+        learningFlushJob = viewModelScope.launch {
+            delay(LEARNING_FLUSH_DELAY_MS)
+            flushLearningQuietly()
+        }
+    }
+
+    /** Writes queued word counts now. Called when the keyboard hides or the field ends. */
+    fun flushLearningNow() {
+        if (WordLearningQueue.pendingCount == 0) return
+        viewModelScope.launch { flushLearningQuietly() }
+    }
+
+    private suspend fun flushLearningQuietly() {
+        // Re-check at write time, as the per-word write always did: paused, or now in a
+        // sensitive field, means the waiting counts are dropped, never written.
+        if (!isLearningAllowed()) {
+            WordLearningQueue.discard()
+            return
+        }
+        try {
+            repository.flushWordLearning()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Learning is best-effort; a storage error must not crash typing.
         }
     }
 

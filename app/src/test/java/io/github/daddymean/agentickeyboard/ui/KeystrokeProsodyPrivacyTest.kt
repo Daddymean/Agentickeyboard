@@ -231,7 +231,9 @@ class KeystrokeProsodyPrivacyTest {
         assertFalse(vm.isProsodyCaptureEnabled.value)
         assertEquals(0, rows())
         assertNull(runBlocking { db.prosodyProfileDao().get() })
-        // Vocabulary is not consent for rhythm and stays.
+        // Vocabulary is not consent for rhythm and stays (LAB-016: written when the queue flushes).
+        vm.flushLearningNow()
+        settle()
         assertNotNull(runBlocking { KeyboardRepository(db).getWord("xylophone") })
     }
 
