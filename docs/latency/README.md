@@ -11,7 +11,7 @@ Hax, Tuesday, December 8, 2026 (Pacific Time). **Box numbers are box CPU (x86_64
 | Pipeline overhead after the last key (hops, engine planning), instant model | about 20 ms on top of the debounce | same benchmark, looper clock |
 | Debounce after the last key | 700 ms Nano, 2,500 ms Gemma | `ProofreadPolicy` |
 | **Model call** | **about 0.35 s plus 9 ms per character sent**: 0.8 s for 60 characters, 1.4 s for 148, 3.0 s for 303, 5.8 s for 600 | real Gemma 4 E2B (LiteRT-LM 0.19.1), the app's proofread prompt and sampler, `proofread_len.py` |
-| Cut-off on long input | a 1,201-character input came back as 611 characters (about 137 tokens); `AiResultGuard` would refuse it | same script |
+| Long input | the same line holds out to 1,465 characters (13.3 s) and the answer is not cut off (output about 1.02 times the input at 283 to 1,465 characters), `trunc_sweep.py`. Correction: an earlier note here said a 1,201-character input came back cut off at 611 characters. That was an artefact of a test draft that repeated eight sentences, which the model de-duplicated. | `proofread_len.py`, `trunc_sweep.py` |
 
 Before this change every pause sent the **whole draft**, so the model call grew with everything written so far and was the biggest cost by far (4.1 s of a 4.8 s Nano wait for a six-sentence message). The per-keystroke work and the pipeline hops are not a problem.
 
