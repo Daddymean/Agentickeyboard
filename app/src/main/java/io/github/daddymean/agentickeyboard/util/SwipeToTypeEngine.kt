@@ -27,10 +27,18 @@ object SwipeToTypeEngine {
     private class Loaded(val words: List<String>) {
         // LAB-017: rank lookups binary-search a sorted copy of the references instead of
         // holding a HashMap<String, Int> (an entry and a boxed Int per word).
-        private val sortedIndex: IntArray = words.indices.sortedBy { words[it] }.toIntArray()
+        private val index = SortedWordIndex(words)
 
         /** The word's position in the frequency list, or null when it is not in it. */
-        fun rankOf(word: String): Int? {
+        fun rankOf(word: String): Int? = index.indexOf(word).takeIf { it >= 0 }
+    }
+
+    /** Position of a word in a list, found by binary search over a sorted array of positions. */
+    private class SortedWordIndex(private val words: List<String>) {
+        private val sortedIndex: IntArray = words.indices.sortedBy { words[it] }.toIntArray()
+
+        /** The first position holding [word], or -1. */
+        fun indexOf(word: String): Int {
             var lo = 0
             var hi = sortedIndex.size - 1
             while (lo <= hi) {
@@ -39,7 +47,7 @@ object SwipeToTypeEngine {
                 val c = words[at].compareTo(word)
                 if (c < 0) lo = mid + 1 else if (c > 0) hi = mid - 1 else return at
             }
-            return null
+            return -1
         }
     }
 
@@ -87,18 +95,30 @@ object SwipeToTypeEngine {
         return sqrt(dx * dx + dy * dy)
     }
 
-    fun getClosestChar(pt: SwipePoint): Char {
+    // LAB-018: letters in the order keyCenters iterates them (so ties resolve the same way),
+    // for loops that must not allocate an iterator and an entry per point.
+    private val keyOrder = IntArray(26).also { out ->
+        var n = 0
+        for (c in keyCenters.keys) out[n++] = c - 'a'
+    }
+
+    /** Index (0 = 'a') of the key centre closest to ([x], [y]); the first in [keyOrder] wins a tie. */
+    private fun closestKeyIndex(x: Float, y: Float): Int {
         var minDistance = Float.MAX_VALUE
-        var closestChar = 'a'
-        for ((char, center) in keyCenters) {
-            val dist = distance(pt, center)
+        var closest = 0
+        for (k in keyOrder) {
+            val dx = x - keyX[k]
+            val dy = y - keyY[k]
+            val dist = sqrt(dx * dx + dy * dy)
             if (dist < minDistance) {
                 minDistance = dist
-                closestChar = char
+                closest = k
             }
         }
-        return closestChar
+        return closest
     }
+
+    fun getClosestChar(pt: SwipePoint): Char = 'a' + closestKeyIndex(pt.x, pt.y)
 
     fun interpolatePath(path: List<SwipePoint>): List<SwipePoint> {
         if (path.size < 2) return path
@@ -118,86 +138,204 @@ object SwipeToTypeEngine {
     }
 
     /**
-     * The words one decode pass scans (the user's vocabulary, then the base
-     * dictionary) with everything that depends only on the word worked out once:
-     * the key centres of its first and last letters and its frequency penalty.
-     * Words that cannot be swiped (shorter than two letters, or not starting and
-     * ending on a letter key) are left out.
+     * What depends only on the base dictionary, worked out once per [Loaded]: the key
+     * centres of each word's first and last letters and its frequency penalty. Words
+     * that cannot be swiped (shorter than two letters, or not starting and ending on a
+     * letter key) are left out. LAB-018: this used to be rebuilt, with the user's words
+     * merged in, every time the vocabulary list changed (any committed word can reorder it).
+     */
+    private class BaseTables(val base: Loaded) {
+        val words: Array<String>
+        val firstX: FloatArray
+        val firstY: FloatArray
+        val lastX: FloatArray
+        val lastY: FloatArray
+        val rankPenalty: FloatArray
+        /** Sorted copy of [words] for "is this user word also a base word, and where". */
+        private val index: SortedWordIndex
+
+        init {
+            val all = base.words.ifEmpty { defaultDictionary }.distinct().filter(::swipeable)
+            words = all.toTypedArray()
+            firstX = FloatArray(words.size) { keyX[words[it].first() - 'a'] }
+            firstY = FloatArray(words.size) { keyY[words[it].first() - 'a'] }
+            lastX = FloatArray(words.size) { keyX[words[it].last() - 'a'] }
+            lastY = FloatArray(words.size) { keyY[words[it].last() - 'a'] }
+            // Nudge similar-scoring candidates toward more frequent words. The penalty spans
+            // ~0.8 units across the full 10k dictionary.
+            rankPenalty = FloatArray(words.size) { ((base.rankOf(words[it]) ?: 0) / 10_000f) * 0.8f }
+            index = SortedWordIndex(all)
+        }
+
+        fun indexOf(word: String): Int = index.indexOf(word)
+    }
+
+    /**
+     * The user's own words, scanned before the base dictionary. Small (the keyboard
+     * passes its top 150), so it is cheap to rebuild whenever the list changes. Any
+     * base word the user also has is skipped in the base pass ([skipBase]), so each word
+     * is scored once, at the user's position, as when the two lists were merged.
      */
     private class Candidates(
         val userVocabulary: List<String>,
-        val base: Loaded,
-        val words: Array<String>,
+        val tables: BaseTables,
+        val userWords: Array<String>,
         val firstX: FloatArray,
         val firstY: FloatArray,
         val lastX: FloatArray,
         val lastY: FloatArray,
-        val rankPenalty: FloatArray
+        val rankPenalty: FloatArray,
+        val skipBase: BooleanArray?
     )
+
+    private fun swipeable(w: String) = w.length >= 2 && w.first() in 'a'..'z' && w.last() in 'a'..'z'
+
+    private val EMPTY_KEYS = LongArray(0)
+
+    @Volatile
+    private var cachedTables: BaseTables? = null
 
     @Volatile
     private var cachedCandidates: Candidates? = null
 
     private fun candidatesFor(userVocabulary: List<String>): Candidates {
         val base = loaded
-        cachedCandidates?.let { if (it.base === base && it.userVocabulary == userVocabulary) return it }
-        val baseWords = base.words.ifEmpty { defaultDictionary }
-        val words = (userVocabulary.map { it.lowercase() } + baseWords).distinct().filter {
-            it.length >= 2 && it.first() in 'a'..'z' && it.last() in 'a'..'z'
+        cachedCandidates?.let { if (it.tables.base === base && it.userVocabulary == userVocabulary) return it }
+        val tables = cachedTables?.takeIf { it.base === base } ?: BaseTables(base).also { cachedTables = it }
+        val user = userVocabulary.map { it.lowercase() }.distinct().filter(::swipeable).toTypedArray()
+        var skip: BooleanArray? = null
+        for (w in user) {
+            val at = tables.indexOf(w)
+            if (at >= 0) {
+                if (skip == null) skip = BooleanArray(tables.words.size)
+                skip[at] = true
+            }
         }
-        // Nudge similar-scoring candidates toward more frequent words. The
-        // penalty spans ~0.8 units across the full 10k dictionary; user
-        // vocabulary (rank unknown) is treated as highly frequent.
         val built = Candidates(
             userVocabulary = userVocabulary,
-            base = base,
-            words = words.toTypedArray(),
-            firstX = FloatArray(words.size) { keyX[words[it].first() - 'a'] },
-            firstY = FloatArray(words.size) { keyY[words[it].first() - 'a'] },
-            lastX = FloatArray(words.size) { keyX[words[it].last() - 'a'] },
-            lastY = FloatArray(words.size) { keyY[words[it].last() - 'a'] },
-            rankPenalty = FloatArray(words.size) { ((base.rankOf(words[it]) ?: 0) / 10_000f) * 0.8f }
+            tables = tables,
+            userWords = user,
+            firstX = FloatArray(user.size) { keyX[user[it].first() - 'a'] },
+            firstY = FloatArray(user.size) { keyY[user[it].first() - 'a'] },
+            lastX = FloatArray(user.size) { keyX[user[it].last() - 'a'] },
+            lastY = FloatArray(user.size) { keyY[user[it].last() - 'a'] },
+            // The user's words are as frequent as their place in the base list says; unknown ones count as top.
+            rankPenalty = FloatArray(user.size) { ((base.rankOf(user[it]) ?: 0) / 10_000f) * 0.8f },
+            skipBase = skip
         )
         cachedCandidates = built
         return built
     }
 
-    fun getSwipeWordMatches(rawPath: List<SwipePoint>, userVocabulary: List<String> = emptyList()): List<String> {
-        if (rawPath.isEmpty()) return emptyList()
+    /**
+     * The decode every swipe API shares: [keys] holds one sortable key per candidate that
+     * passed the start/end gate (score bits above, position in the scan below), already
+     * sorted; [count] says how many are valid. Equal scores keep scan order, as the old
+     * stable sort did. Scores are never negative, so their float bits sort like the floats.
+     * With [collect] off only [best] (the smallest key, or [NONE] when no word passed) is kept.
+     */
+    private class Decoded(val dictionary: Candidates, val keys: LongArray, val count: Int, val best: Long) {
+        fun wordAt(position: Int): String {
+            val users = dictionary.userWords.size
+            return if (position < users) dictionary.userWords[position] else dictionary.tables.words[position - users]
+        }
+    }
 
-        val path = interpolatePath(rawPath)
-        val pathX = FloatArray(path.size) { path[it].x }
-        val pathY = FloatArray(path.size) { path[it].y }
+    private fun decode(rawPath: List<SwipePoint>, userVocabulary: List<String>, collect: Boolean): Decoded? {
+        if (rawPath.isEmpty()) return null
+
+        // The path as flat arrays: interpolated exactly as [interpolatePath] does, without
+        // an object per point (a decode used to allocate one SwipePoint for every few
+        // hundredths of a key width of finger travel).
+        var points = 1
+        if (rawPath.size >= 2) {
+            points = 1
+            for (i in 0 until rawPath.size - 1) points += stepsBetween(rawPath[i], rawPath[i + 1])
+        }
+        val pathX = FloatArray(points)
+        val pathY = FloatArray(points)
+        if (rawPath.size >= 2) {
+            var n = 0
+            for (i in 0 until rawPath.size - 1) {
+                val p1 = rawPath[i]
+                val p2 = rawPath[i + 1]
+                val steps = stepsBetween(p1, p2)
+                for (step in 0 until steps) {
+                    val t = step.toFloat() / steps
+                    pathX[n] = p1.x + (p2.x - p1.x) * t
+                    pathY[n] = p1.y + (p2.y - p1.y) * t
+                    n++
+                }
+            }
+            pathX[n] = rawPath.last().x
+            pathY[n] = rawPath.last().y
+        } else {
+            pathX[0] = rawPath[0].x
+            pathY[0] = rawPath[0].y
+        }
         val startX = pathX[0]
         val startY = pathY[0]
-        val endX = pathX[path.size - 1]
-        val endY = pathY[path.size - 1]
+        val endX = pathX[points - 1]
+        val endY = pathY[points - 1]
 
         val dictionary = candidatesFor(userVocabulary)
 
-        // The set of keys the gesture passed over depends only on the path, so
-        // it is worked out once here rather than per candidate.
-        val visitedKeyCount = path.mapTo(HashSet()) { getClosestChar(it) }.size
+        // The set of keys the gesture passed over depends only on the path, so it is worked
+        // out once here rather than per candidate.
+        var visited = 0
+        for (i in 0 until points) visited = visited or (1 shl closestKeyIndex(pathX[i], pathY[i]))
+        val visitedKeyCount = Integer.bitCount(visited)
 
-        val candidates = mutableListOf<Pair<String, Float>>()
+        val users = dictionary.userWords.size
+        val tables = dictionary.tables
+        var keys = if (collect) LongArray(256) else EMPTY_KEYS
+        var count = 0
+        var best = Long.MAX_VALUE
 
-        for (i in dictionary.words.indices) {
-            val startDist = distance(startX, startY, dictionary.firstX[i], dictionary.firstY[i])
-            val endDist = distance(endX, endY, dictionary.lastX[i], dictionary.lastY[i])
-
+        fun consider(position: Int, word: String, fx: Float, fy: Float, lx: Float, ly: Float, penalty: Float) {
+            val startDist = distance(startX, startY, fx, fy)
+            val endDist = distance(endX, endY, lx, ly)
             // Max distance threshold to start/end points: 2.2 units (roughly 2 key keys away)
-            if (startDist > 2.2f || endDist > 2.2f) {
-                continue
+            if (startDist > 2.2f || endDist > 2.2f) return
+            val score = scoreWord(word, pathX, pathY, visitedKeyCount) + penalty
+            val key = (java.lang.Float.floatToRawIntBits(score).toLong() shl 32) or position.toLong()
+            if (key < best) best = key
+            if (collect) {
+                if (count == keys.size) keys = keys.copyOf(count * 2)
+                keys[count] = key
             }
-
-            val word = dictionary.words[i]
-            var score = scoreWord(word, pathX, pathY, visitedKeyCount)
-            score += dictionary.rankPenalty[i]
-
-            candidates.add(word to score)
+            count++
         }
 
-        return candidates.sortedBy { it.second }.map { it.first }
+        for (i in 0 until users) {
+            consider(i, dictionary.userWords[i], dictionary.firstX[i], dictionary.firstY[i], dictionary.lastX[i], dictionary.lastY[i], dictionary.rankPenalty[i])
+        }
+        val skip = dictionary.skipBase
+        for (i in tables.words.indices) {
+            if (skip != null && skip[i]) continue
+            consider(users + i, tables.words[i], tables.firstX[i], tables.firstY[i], tables.lastX[i], tables.lastY[i], tables.rankPenalty[i])
+        }
+        if (collect) java.util.Arrays.sort(keys, 0, count)
+        return Decoded(dictionary, keys, count, best)
+    }
+
+    private fun stepsBetween(p1: SwipePoint, p2: SwipePoint): Int = (distance(p1, p2) * 12).toInt().coerceAtLeast(1)
+
+    fun getSwipeWordMatches(rawPath: List<SwipePoint>, userVocabulary: List<String> = emptyList()): List<String> {
+        val decoded = decode(rawPath, userVocabulary, collect = true) ?: return emptyList()
+        val out = ArrayList<String>(decoded.count)
+        for (i in 0 until decoded.count) out.add(decoded.wordAt((decoded.keys[i] and 0xffffffffL).toInt()))
+        return out
+    }
+
+    /**
+     * The first word [getSwipeWordMatches] would return, without sorting or listing the
+     * rest. The live preview only ever shows this one.
+     */
+    fun getBestSwipeWord(rawPath: List<SwipePoint>, userVocabulary: List<String> = emptyList()): String? {
+        val decoded = decode(rawPath, userVocabulary, collect = false) ?: return null
+        if (decoded.count == 0) return null
+        return decoded.wordAt((decoded.best and 0xffffffffL).toInt())
     }
 
     private fun distance(x1: Float, y1: Float, x2: Float, y2: Float): Float {
