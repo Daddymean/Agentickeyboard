@@ -153,7 +153,7 @@ class KeyboardViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // On-device Personalization state flows
-    val topVocabulary: StateFlow<List<UserVocabulary>> = repository.topVocabulary
+    val topVocabulary: StateFlow<List<UserVocabulary>> = repository.topVocabularyOnChange()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val personalAutoFixWords: StateFlow<Set<String>> = repository
