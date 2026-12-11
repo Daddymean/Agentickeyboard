@@ -1,0 +1,26 @@
+{
+ "whole": {
+  "chars": 443,
+  "total_s": [
+   4.22,
+   3.99,
+   4.09,
+   4.06,
+   4.41
+  ],
+  "median_s": 4.09,
+  "out": "I received the message yesterday and replied to it right away. We were thinking about moving the meeting to Thursday because of the appointment. They're going to bring their own snacks, which is definitely a good idea. Please let me know if you can make it; I don't want to book until I know. The kids have soccer practice at five thirty, so we will need to leave early. Thanks for sending the photos; they look great and the family loved them."
+ },
+ "last_sentence": {
+  "chars": 73,
+  "total_s": [
+   0.84,
+   0.85,
+   0.99,
+   0.84,
+   0.81
+  ],
+  "median_s": 0.84,
+  "out": "Thanks for sending the photos, they look great and the family loved them."
+ }
+}

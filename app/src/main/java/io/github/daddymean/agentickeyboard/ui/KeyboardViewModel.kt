@@ -19,6 +19,7 @@ import io.github.daddymean.agentickeyboard.network.ToneAnalysisResponse
 import io.github.daddymean.agentickeyboard.util.AiApplyGuard
 import io.github.daddymean.agentickeyboard.util.AiResultGuard
 import io.github.daddymean.agentickeyboard.util.ProofreadPolicy
+import io.github.daddymean.agentickeyboard.util.ProofreadWindow
 import io.github.daddymean.agentickeyboard.util.QuickAnswers
 import io.github.daddymean.agentickeyboard.util.CtrlLatch
 import io.github.daddymean.agentickeyboard.util.EditorPrivacy
@@ -409,6 +410,15 @@ class KeyboardViewModel(
     private var pendingAiUndo: AiApplyUndo? = null
     private val correctionReverts = mutableMapOf<String, Int>()
     private var proofreadJob: Job? = null
+
+    // The last draft the as-you-type proofread found nothing to fix in. In memory
+    // only, like the draft itself; dropped when any proofread gate closes or the
+    // editor changes. Later checks send the model only what changed since (LAT-001).
+    private var proofreadCleanText: String? = null
+
+    // What the last shown proofread hint would turn the draft into. A draft that
+    // becomes exactly that (the writer took the correction) is clean without asking again.
+    private var proofreadOfferedText: String? = null
     private var predictionJob: Job? = null
 
     // Last text pushed through setInputText; null until the first sync so the
@@ -773,6 +783,9 @@ class KeyboardViewModel(
         activeAppLabel = appLabel
         previousCommittedWord = null
         pendingUndo = null
+        // The proofread's clean-text memory never carries over to another editor.
+        proofreadCleanText = null
+        proofreadOfferedText = null
         // KEYBOARD-019: tap positions never carry over to another editor.
         TapTrail.clear()
         // LAB-015: neither does key timing.
@@ -1620,11 +1633,24 @@ class KeyboardViewModel(
         proofreadJob?.cancel()
         val route = proofreadRoute(text)
         if (route == ProofreadPolicy.Route.NONE) {
+            proofreadCleanText = null
+            proofreadOfferedText = null
             _proofreadHint.value = null
             return
         }
         if (_proofreadHint.value?.original == text) return
+        if (text == proofreadOfferedText) {
+            // The writer took the correction: it is the model's own clean text.
+            proofreadCleanText = text
+            proofreadOfferedText = null
+            _proofreadHint.value = null
+            return
+        }
+        // After a clean check only the sentences that changed go to the model. A draft
+        // that differs from the clean one by spacing alone has nothing to ask.
+        val window = ProofreadWindow.plan(proofreadCleanText, text)
         _proofreadHint.value = null
+        if (window == null) return
         proofreadJob = viewModelScope.launch {
             // Base wait first; only then ask which engine is next, so a burst of
             // typing never touches the on-device stack.
@@ -1637,7 +1663,15 @@ class KeyboardViewModel(
             if (proofreadRoute(text) == ProofreadPolicy.Route.NONE) return@launch
             if (aiSession.currentState == AiPanelState.Loading) return@launch
             try {
-                var result = withContext(Dispatchers.Default) { GeminiManager.onDeviceProofreadOrNull(text) }
+                var result = withContext(Dispatchers.Default) {
+                    GeminiManager.onDeviceProofreadOrNull(window.of(text))
+                }?.let { found ->
+                    // The window's answer, put back into the whole draft.
+                    found.copy(
+                        original = text,
+                        corrected = ProofreadWindow.stitch(text, window, found.corrected)
+                    )
+                }
                 var fromCloud = false
                 if (result == null && proofreadRoute(text) == ProofreadPolicy.Route.ON_DEVICE_THEN_CLOUD) {
                     val cloud = GeminiManager.fixGrammar(text, getPersonalizationContext())
@@ -1656,11 +1690,11 @@ class KeyboardViewModel(
                 ) {
                     return@launch
                 }
-                _proofreadHint.value = if (result.correctionsCount > 0 && result.corrected.isNotBlank() && result.corrected != text) {
-                    result.copy(original = text)
-                } else {
-                    null
-                }
+                val changed = result.correctionsCount > 0 && result.corrected.isNotBlank() && result.corrected != text
+                _proofreadHint.value = if (changed) result.copy(original = text) else null
+                proofreadOfferedText = if (changed) result.corrected else null
+                // Nothing to fix: later checks only need to look at what is typed after this.
+                if (result.corrected.isNotBlank() && result.corrected.trim() == text.trim()) proofreadCleanText = text
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
