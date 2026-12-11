@@ -362,6 +362,10 @@ interface WordBigramDao {
     @Query("UPDATE word_bigrams SET count = count + 1 WHERE firstWord = :first AND secondWord = :second")
     suspend fun increment(first: String, second: String): Int
 
+    /** LAB-016: adds a queued [delta] to a pair's count; 0 rows means the pair is new. */
+    @Query("UPDATE word_bigrams SET count = count + :delta WHERE firstWord = :first AND secondWord = :second")
+    suspend fun addCount(first: String, second: String, delta: Int): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(bigram: WordBigram)
 
@@ -550,6 +554,10 @@ interface UserVocabularyDao {
 
     @Query("UPDATE user_vocabulary SET count = count + 1, lastUsed = :now WHERE word = :word")
     suspend fun incrementWordCount(word: String, now: Long): Int
+
+    /** LAB-016: adds a queued [delta] to a word's count; 0 rows means the word is new. */
+    @Query("UPDATE user_vocabulary SET count = count + :delta, lastUsed = :now WHERE word = :word")
+    suspend fun addWordCount(word: String, delta: Int, now: Long): Int
 
     /** Atomically bumps a word's usage count, inserting it on first use. */
     @Transaction
@@ -1277,6 +1285,7 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
     }
 
     suspend fun clearBigrams() {
+        WordLearningQueue.discard()
         db.wordBigramDao().clearAll()
     }
 
@@ -1355,6 +1364,40 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
 
     suspend fun insertWord(word: UserVocabulary) {
         db.userVocabularyDao().insertWord(word)
+    }
+
+    /**
+     * LAB-016: queues what one committed word taught the keyboard (the word, unless it is a
+     * stop word or too short, and the pair it formed with the word before it). Nothing is
+     * written until [flushWordLearning]. Returns how many entries are pending.
+     */
+    fun queueWordLearning(word: String?, pair: Pair<String, String>?): Int =
+        WordLearningQueue.add(word, pair)
+
+    /**
+     * LAB-016: writes everything queued by [queueWordLearning] in one transaction. The
+     * queue generation is re-checked inside the transaction, so a [WordLearningQueue.discard]
+     * (delete, erase-all, passport import) that ran after the batch was taken wins and
+     * nothing it erased is written back.
+     */
+    suspend fun flushWordLearning() {
+        val batch = WordLearningQueue.take() ?: return
+        val d = db
+        d.withTransaction {
+            if (WordLearningQueue.generation != batch.generation) return@withTransaction
+            val vocab = d.userVocabularyDao()
+            for ((word, delta) in batch.words) {
+                if (vocab.addWordCount(word, delta, batch.queuedAtMs) == 0) {
+                    vocab.insertWord(UserVocabulary(word = word, count = delta, lastUsed = batch.queuedAtMs))
+                }
+            }
+            val bigrams = d.wordBigramDao()
+            for ((pair, delta) in batch.pairs) {
+                if (bigrams.addCount(pair.first, pair.second, delta) == 0) {
+                    bigrams.insert(WordBigram(firstWord = pair.first, secondWord = pair.second, count = delta))
+                }
+            }
+        }
     }
 
     /** Atomically bumps a word's usage count, inserting it on first use. */
@@ -1458,6 +1501,7 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
      * Mutex-free: may already be running inside the passport import transaction.
      */
     suspend fun clearVocabulary() {
+        WordLearningQueue.discard() // LAB-016: nothing queued may be written back after the erase
         val d = db
         d.withTransaction {
             d.userVocabularyDao().clearAll()
