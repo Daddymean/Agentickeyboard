@@ -26,6 +26,7 @@ import io.github.daddymean.agentickeyboard.util.ProsodyFeatures
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.Executor
@@ -532,6 +533,9 @@ interface LearnedCorrectionDao {
     suspend fun count(): Int
 }
 
+/** See [UserVocabularyDao.getWordSetSignature]. */
+data class WordSetSignature(val n: Int, val rowSum: Long, val lengthSum: Long, val firstSum: Long, val lastSum: Long)
+
 @Dao
 interface UserVocabularyDao {
     @Query("SELECT * FROM user_vocabulary ORDER BY count DESC LIMIT 150")
@@ -539,6 +543,22 @@ interface UserVocabularyDao {
 
     @Query("SELECT word FROM user_vocabulary WHERE count >= :minimumCount")
     fun getWordsWithMinimumCount(minimumCount: Int): Flow<List<String>>
+
+    @Query("SELECT word FROM user_vocabulary WHERE count >= :minimumCount")
+    suspend fun getWordsWithMinimumCountOnce(minimumCount: Int): List<String>
+
+    /**
+     * LAB-019: a few sums over the same rows as [getWordsWithMinimumCount], a fraction of a
+     * kilobyte instead of every word. Room re-runs any observed query after every write to
+     * the table, and a typed word writes to it; the word list only changes when a word enters
+     * or leaves the set, so the list is re-read only when this signature changes.
+     */
+    @Query(
+        "SELECT COUNT(*) AS n, COALESCE(SUM(rowid), 0) AS rowSum, COALESCE(SUM(length(word)), 0) AS lengthSum, " +
+            "COALESCE(SUM(unicode(word)), 0) AS firstSum, COALESCE(SUM(unicode(substr(word, -1))), 0) AS lastSum " +
+            "FROM user_vocabulary WHERE count >= :minimumCount"
+    )
+    fun getWordSetSignature(minimumCount: Int): Flow<WordSetSignature>
 
     @Query("SELECT * FROM user_vocabulary WHERE word = :word LIMIT 1")
     suspend fun getWord(word: String): UserVocabulary?
@@ -1165,8 +1185,36 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
         switching { it.writingLogDao().getRecentLogs(limit) }
     val allCorrections: Flow<List<LearnedCorrection>> get() = switching { it.learnedCorrectionDao().getAllCorrections() }
     val topVocabulary: Flow<List<UserVocabulary>> get() = switching { it.userVocabularyDao().getTopVocabulary() }
-    fun vocabularyWordsWithMinimumCount(minimumCount: Int): Flow<List<String>> =
-        switching { it.userVocabularyDao().getWordsWithMinimumCount(minimumCount) }
+    /**
+     * Words typed at least [minimumCount] times. LAB-019: the list is re-read only when the set
+     * of such words changes (see [UserVocabularyDao.getWordSetSignature]), not on every write
+     * to the table; the emitted lists are the same as before.
+     *
+     * The signature cannot tell apart one word leaving and a different word of the same length,
+     * first letter and last letter entering the set at the same row id inside one invalidation
+     * window (a delete of the newest row plus an import in one transaction). So the list is also
+     * re-read when [safetyRefreshMs] has passed since the last read, which bounds that to
+     * [safetyRefreshMs] of typing instead of until the next change.
+     */
+    fun vocabularyWordsWithMinimumCount(
+        minimumCount: Int,
+        safetyRefreshMs: Long = WORD_SET_SAFETY_REFRESH_MS
+    ): Flow<List<String>> = switching { db ->
+        val dao = db.userVocabularyDao()
+        flow {
+            var last: WordSetSignature? = null
+            var readAt = 0L
+            dao.getWordSetSignature(minimumCount).collect { signature ->
+                val now = System.nanoTime()
+                if (last == null || signature != last || (now - readAt) / 1_000_000 >= safetyRefreshMs) {
+                    last = signature
+                    emit(dao.getWordsWithMinimumCountOnce(minimumCount))
+                    readAt = now
+                }
+            }
+        }
+    }
+
     val allCustomCommands: Flow<List<CustomCommand>> get() = switching { it.customCommandDao().getAll() }
     val allSavedSnippets: Flow<List<SavedSnippet>> get() = switching { it.savedSnippetDao().getAll() }
     val allClipboardHistory: Flow<List<ClipboardHistoryItem>> get() = switching { it.clipboardHistoryDao().getAll() }
@@ -1620,6 +1668,9 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
 
         /** LAB-015: at most this many words keep a rhythm row; the oldest are dropped. */
         const val WORD_PROSODY_CAP = 2_000
+
+        /** LAB-019: longest the auto-fix word list may go without being re-read while the user types. */
+        const val WORD_SET_SAFETY_REFRESH_MS = 30_000L
 
         /** Shared by every repository in this process so a wipe cannot lose a race to a stale write. */
         private val prosodyMutex = Mutex()
