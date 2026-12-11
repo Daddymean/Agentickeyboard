@@ -18,6 +18,7 @@ import io.github.daddymean.agentickeyboard.network.GrammarCorrectionResponse
 import io.github.daddymean.agentickeyboard.network.ToneAnalysisResponse
 import io.github.daddymean.agentickeyboard.util.AiApplyGuard
 import io.github.daddymean.agentickeyboard.util.AiResultGuard
+import io.github.daddymean.agentickeyboard.util.ProofreadChunks
 import io.github.daddymean.agentickeyboard.util.ProofreadPolicy
 import io.github.daddymean.agentickeyboard.util.ProofreadWindow
 import io.github.daddymean.agentickeyboard.util.QuickAnswers
@@ -1665,11 +1666,8 @@ class KeyboardViewModel(
             if (proofreadRoute(text) == ProofreadPolicy.Route.NONE) return@launch
             if (aiSession.currentState == AiPanelState.Loading) return@launch
             try {
-                val modelAt = System.nanoTime()
-                val onDevice = withContext(Dispatchers.Default) {
-                    GeminiManager.onDeviceProofreadOrNull(window.of(text))
-                }
-                val modelNanos = System.nanoTime() - modelAt
+                val slice = window.of(text)
+                val onDevice = proofreadOnDevice(text, slice)
                 var result = onDevice?.let { found ->
                     // The window's answer, put back into the whole draft.
                     found.copy(
@@ -1696,7 +1694,6 @@ class KeyboardViewModel(
                     return@launch
                 }
                 if (!fromCloud) {
-                    LatencyMeter.record(LatencyMeter.Metric.PROOFREAD_MODEL, modelNanos)
                     LatencyMeter.record(LatencyMeter.Metric.PROOFREAD_HINT, System.nanoTime() - keyAt)
                 }
                 val changed = result.correctionsCount > 0 && result.corrected.isNotBlank() && result.corrected != text
@@ -1710,6 +1707,32 @@ class KeyboardViewModel(
                 // Background check: fail silently
             }
         }
+    }
+
+    /**
+     * On-device proofread of [slice] (a part of [draft]). A long slice goes in short chunks
+     * (LAT-003): each call is bounded, the gates are checked again between chunks, and the
+     * answers are joined. One chunk with no answer means no answer: nothing is marked clean
+     * that was not checked. Records one model-call duration per call (durations only).
+     */
+    private suspend fun proofreadOnDevice(draft: String, slice: String): GrammarCorrectionResponse? {
+        val spans = ProofreadChunks.split(slice)
+        val answers = ArrayList<GrammarCorrectionResponse>(spans.size)
+        for ((index, span) in spans.withIndex()) {
+            if (index > 0 && proofreadRoute(draft) == ProofreadPolicy.Route.NONE) return null
+            val modelAt = System.nanoTime()
+            val answer = withContext(Dispatchers.Default) {
+                GeminiManager.onDeviceProofreadOrNull(span.of(slice))
+            } ?: return null
+            LatencyMeter.record(LatencyMeter.Metric.PROOFREAD_MODEL, System.nanoTime() - modelAt)
+            answers += answer
+        }
+        if (answers.size == 1) return answers[0]
+        return answers[0].copy(
+            original = slice,
+            corrected = ProofreadChunks.join(slice, spans, answers.map { it.corrected }),
+            correctionsCount = answers.sumOf { it.correctionsCount }
+        )
     }
 
     private fun proofreadRoute(text: String): ProofreadPolicy.Route = ProofreadPolicy.route(

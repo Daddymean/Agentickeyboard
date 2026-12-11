@@ -1,0 +1,28 @@
+{
+ "in_chars": 1168,
+ "chunk_sizes": [
+  283,
+  287,
+  291,
+  226,
+  77
+ ],
+ "whole_s": [
+  11.55,
+  10.8,
+  10.97
+ ],
+ "chunked_s": [
+  11.73,
+  11.57,
+  11.29
+ ],
+ "longest_chunk_s": [
+  3.1,
+  3.1,
+  3.01
+ ],
+ "whole_out_chars": 1194,
+ "chunked_out_chars": 1188,
+ "identical_output": false
+}
