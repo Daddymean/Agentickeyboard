@@ -20,7 +20,7 @@ class ProximityScoringEquivalenceTest {
     private val ranked = File("src/main/res/raw/wordlist.txt").readLines()
         .map { it.trim().lowercase() }.filter { it.isNotEmpty() && it.all { c -> c in 'a'..'z' } }.distinct()
     private val ranks = ranked.withIndex().associate { (i, word) -> word to i }
-    private val engine = ProximitySpelling(ranked, ranks)
+    private val engine = ProximitySpelling(ranked, WordRanks { ranks[it] })
 
     // --- the original algorithm, kept verbatim for comparison -----------------
 

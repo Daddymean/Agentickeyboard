@@ -31,7 +31,7 @@ data class TapOffset(
     val dy: Float
 )
 
-internal class ProximitySpelling(private val ranked: List<String>, private val ranks: Map<String, Int>) {
+internal class ProximitySpelling(private val ranked: List<String>, private val ranks: WordRanks) {
 
     fun corrections(token: String, taps: List<TapOffset?>?, limit: Int): List<String> =
         scored(token, taps, limit).map { it.word }
@@ -332,3 +332,10 @@ object TapTrail {
         return offsets.subList(offsets.size - lower.length, offsets.size).toList()
     }
 }
+
+/** LAB-017: word → frequency rank (lower is more frequent), or null for a word the dictionary lacks. */
+internal fun interface WordRanks {
+    operator fun get(word: String): Int?
+}
+
+internal operator fun WordRanks.contains(word: String): Boolean = get(word) != null
