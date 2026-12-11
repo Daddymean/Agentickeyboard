@@ -8,7 +8,7 @@ package io.github.daddymean.agentickeyboard.util
  * anywhere and are gone when the keyboard process ends.
  */
 object LatencyMeter {
-    enum class Metric(val label: String) {
+    enum class Metric(val label: String, val typing: Boolean = true) {
         /** Handing one key's text to the app being typed into. */
         KEY("Key tap"),
         /** Deciding what a finished word becomes at space: expansions, learned rules, auto-fix. */
@@ -16,7 +16,11 @@ object LatencyMeter {
         /** From a text change to the suggestion strip being ready. */
         SUGGESTIONS("Suggestions"),
         /** Turning a swipe path into words. */
-        SWIPE("Swipe")
+        SWIPE("Swipe"),
+        /** One on-device proofread model call (Nano or Gemma), from asking to the answer. Never the cloud. */
+        PROOFREAD_MODEL("Model call", typing = false),
+        /** From the last keystroke to the as-you-type proofread result being ready (debounce + model). On-device only. */
+        PROOFREAD_HINT("Key to hint", typing = false)
     }
 
     data class Summary(val count: Int, val medianMs: Double, val p95Ms: Double, val maxMs: Double)

@@ -33,3 +33,7 @@ Six sentences typed at about 10 characters a second, a pause after each, the cor
 Real Gemma on the box, the sixth pause (`before_after.py`, median of 5): whole draft (443 characters) **4.09 s**, last sentence (73 characters) **0.84 s**. Keystroke to hint with Nano is the 0.7 s debounce plus that: about 4.8 s before, 1.5 s after (box CPU).
 
 `not_run`: any measurement on a phone (Gemini Nano timing, Gemma on the phone GPU), battery.
+
+## Phone measurement (LAT-002)
+
+The dashboard (companion app, usage tab) now has an "As-you-type proofread, on-device" row: **Model call** (one on-device proofread call) and **Key to hint** (last keystroke to the result, debounce included), each as typical / slow milliseconds. Durations only, in memory, on-device answers only. To get phone numbers: turn on as-you-type proofread, type a few paragraphs with pauses, read the row. The debounce constants (Nano 0.7 s, Gemma 2.5 s) are **not** changed until those numbers exist; with the windowed check a Gemma call on a short window may justify a shorter Gemma debounce.

@@ -608,13 +608,31 @@ private fun UsageDashboardCard(viewModel: KeyboardViewModel) {
             Spacer(modifier = Modifier.height(10.dp))
             // Timings only, held in memory; read again whenever the counters above change.
             val latency = remember(usageStats) {
-                LatencyMeter.Metric.entries.map { it to LatencyMeter.summary(it) }
+                LatencyMeter.Metric.entries.filter { it.typing }.map { it to LatencyMeter.summary(it) }
+            }
+            val proofreadLatency = remember(usageStats) {
+                LatencyMeter.Metric.entries.filterNot { it.typing }.map { it to LatencyMeter.summary(it) }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 latency.forEach { (metric, summary) -> LatencyStat(metric.label, summary) }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                "✍ AS-YOU-TYPE PROOFREAD, ON-DEVICE (TYPICAL / SLOW, MS)",
+                color = colors.onCardDark.copy(alpha = 0.6f),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.5.sp
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                proofreadLatency.forEach { (metric, summary) -> LatencyStat(metric.label, summary) }
             }
         }
     }

@@ -61,4 +61,13 @@ class LatencyMeterTest {
         LatencyMeter.record(Metric.KEY, -5)
         assertNull(LatencyMeter.summary(Metric.KEY))
     }
+
+    @Test
+    fun proofreadMetrics_areOffTheTypingRow() {
+        assertEquals(
+            listOf(Metric.PROOFREAD_MODEL, Metric.PROOFREAD_HINT),
+            Metric.entries.filterNot { it.typing }
+        )
+        assertEquals(listOf(Metric.KEY, Metric.WORD_COMMIT, Metric.SUGGESTIONS, Metric.SWIPE), Metric.entries.filter { it.typing })
+    }
 }
