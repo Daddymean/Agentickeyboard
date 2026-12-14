@@ -75,7 +75,7 @@ jobs:
           settings: |-
             {
               "model": {
-                "maxSessionTurns": 5
+                "maxSessionTurns": 25
               },
               "telemetry": {
                 "enabled": false
