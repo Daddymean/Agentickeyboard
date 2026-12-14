@@ -58,6 +58,8 @@ class TwinApprovals(
         /** The actions whose operations must consume a ticket. */
         val GATED: Set<TwinAction> = setOf(
             TwinAction.EXPORT,
+            TwinAction.BACKUP_TWIN,
+            TwinAction.RESTORE_BACKUP,
             TwinAction.SAVE_RELEASE_ARCHIVE,
             TwinAction.SAVE_SHARE_CARDS,
             TwinAction.SEAL_CAPSULE,

@@ -73,6 +73,11 @@
             android:label="Encrypted export"
             android:theme="@style/Theme.MyApplication" />
         <activity
+            android:name=".TwinBackupActivity"
+            android:exported="false"
+            android:label="Twin backup &amp; restore"
+            android:theme="@style/Theme.MyApplication" />
+        <activity
             android:name=".JournalActivity"
             android:exported="false"
             android:label="Journal &amp; interview"

@@ -51,6 +51,30 @@ class JournalStore(
         })
     }
 
+    /**
+     * Backup restore: inserts one record under its original id, so memory source
+     * references stay valid. Fails if the id is taken; restore only runs into an
+     * empty store. The body is stored as backed up (it already carries kind/v).
+     */
+    @Synchronized
+    fun restore(record: JournalRecord) {
+        val payload = JSONObject(record.body.toString()).put("kind", record.kind).put("v", 1)
+            .toString().toByteArray(Charsets.UTF_8)
+        val sealed = cipher.seal(payload, aad(record.atMillis))
+        db().insertOrThrow(TABLE, null, ContentValues().apply {
+            put(COL_ID, record.id)
+            put(COL_AT, record.atMillis)
+            put(COL_IV, sealed.iv)
+            put(COL_BODY, sealed.ciphertext)
+        })
+    }
+
+    /** Backup restore: writes a recording back under its original id, sealed as usual. */
+    fun writeRecording(fileId: String, input: java.io.InputStream) {
+        audioDir.mkdirs()
+        SealedAudioWriter(FileOutputStream(audioFile(fileId)), cipher, fileId).use { input.copyTo(it) }
+    }
+
     /** Every readable record, oldest first. */
     @Synchronized
     fun all(): List<JournalRecord> {

@@ -59,6 +59,24 @@ class TwinStore(
         return id
     }
 
+    /**
+     * Backup restore: inserts one entry under its original id, so references to it
+     * stay valid. Fails if the id is taken; restore only runs into an empty store.
+     */
+    @Synchronized
+    fun restore(id: Long, text: String, packageName: String?, atMillis: Long) {
+        val payload = JSONObject().put("v", 1).put("t", text).apply {
+            if (packageName != null) put("p", packageName)
+        }.toString().toByteArray(Charsets.UTF_8)
+        val sealed = cipher.seal(payload, aad(atMillis))
+        db().insertOrThrow(TABLE, null, ContentValues().apply {
+            put(COL_ID, id)
+            put(COL_AT, atMillis)
+            put(COL_IV, sealed.iv)
+            put(COL_BODY, sealed.ciphertext)
+        })
+    }
+
     @Synchronized
     fun count(): Int = if (!file.exists()) 0 else
         db().rawQuery("SELECT COUNT(*) FROM $TABLE", null).use { it.moveToFirst(); it.getInt(0) }

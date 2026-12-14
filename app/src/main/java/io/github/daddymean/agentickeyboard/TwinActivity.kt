@@ -76,6 +76,10 @@ class TwinActivity : Activity() {
             setOnClickListener { startActivity(android.content.Intent(this@TwinActivity, TwinExportActivity::class.java)) }
         })
         layout.addView(Button(this).apply {
+            text = "Twin backup & restore (survives uninstall)"
+            setOnClickListener { startActivity(android.content.Intent(this@TwinActivity, TwinBackupActivity::class.java)) }
+        })
+        layout.addView(Button(this).apply {
             text = "Dead-man switch (Google trigger, key holders)"
             setOnClickListener { startActivity(android.content.Intent(this@TwinActivity, DeadManActivity::class.java)) }
         })
