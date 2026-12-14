@@ -62,6 +62,16 @@ jobs:
         env:
           GEMINI_CLI_TRUST_WORKSPACE: 'true'
           GITHUB_TOKEN: '${{ github.token }}'
+          # The code-review extension reads the PR target and focus areas from these.
+          REPOSITORY: '${{ github.repository }}'
+          PULL_REQUEST_NUMBER: '${{ github.event.pull_request.number }}'
+          ADDITIONAL_CONTEXT: >-
+            Pay particular attention to (1) bugs and logic errors, (2) security and
+            privacy risks such as secrets, permissions, logging or storage of personal
+            or typed data, and new network access, and (3) latency or performance
+            regressions such as extra work on hot paths, startup, or per-keystroke code.
+            This review is advisory only: submit the review with event COMMENT only and
+            never approve, request changes, or merge.
         with:
           gemini_api_key: '${{ secrets.GEMINI_API_KEY }}'
           gemini_model: 'gemini-3.5-flash'
