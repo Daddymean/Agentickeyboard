@@ -81,12 +81,12 @@ jobs:
                 "enabled": false
               },
               "tools": {
-                "core": []
+                "core": ["read_file", "read_many_files"]
               }
             }
           prompt: |-
             You are a careful senior code reviewer reviewing one GitHub pull request.
-            You have no tools; everything you need is included below. Do not try to call tools.
+            The pull request content is included below. Do not modify anything.
 
             The pull request title and description:
             @{.gemini/pr-info.md}
@@ -123,6 +123,13 @@ jobs:
           HEAD_SHA: '${{ github.event.pull_request.head.sha }}'
         run: |-
           set -euo pipefail
+          # The action output is the model's text, or the raw CLI JSON when the
+          # model returned nothing. Only post real review text.
+          if printf '%s' "${REVIEW}" | jq -e 'type == "object" and has("response")' >/dev/null 2>&1; then
+            ERR=$(printf '%s' "${REVIEW}" | jq -r '.error.message // "empty response"')
+            echo "::error title=Gemini review failed::${ERR}"
+            exit 1
+          fi
           if [ -z "$(printf '%s' "${REVIEW}" | tr -d '[:space:]')" ]; then
             echo "::error title=Empty Gemini review::Gemini returned no review text."
             exit 1
