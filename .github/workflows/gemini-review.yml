@@ -125,7 +125,8 @@ jobs:
           set -euo pipefail
           # The action output is the model's text, or the raw CLI JSON when the
           # model returned nothing. Only post real review text.
-          if printf '%s' "${REVIEW}" | jq -e 'type == "object" and has("response")' >/dev/null 2>&1; then
+          # Any JSON object here is raw CLI output (stats/error), not review text.
+          if printf '%s' "${REVIEW}" | jq -e 'type == "object"' >/dev/null 2>&1; then
             ERR=$(printf '%s' "${REVIEW}" | jq -r '.error.message // "empty response"')
             echo "::error title=Gemini review failed::${ERR}"
             exit 1
