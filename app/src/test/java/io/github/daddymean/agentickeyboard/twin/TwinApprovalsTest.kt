@@ -80,6 +80,8 @@ class TwinApprovalsTest {
         assertEquals(
             setOf(
                 TwinAction.EXPORT,
+                TwinAction.BACKUP_TWIN,
+                TwinAction.RESTORE_BACKUP,
                 TwinAction.SAVE_RELEASE_ARCHIVE,
                 TwinAction.SAVE_SHARE_CARDS,
                 TwinAction.SEAL_CAPSULE,
