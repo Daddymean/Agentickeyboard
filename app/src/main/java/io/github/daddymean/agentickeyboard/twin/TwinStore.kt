@@ -165,6 +165,35 @@ class TwinStore(
         helper = null
     }
 
+    /**
+     * Copies this store's database files (and only those) into [dest] for a rollback.
+     * The connection stays open; the copy is the committed file on disk.
+     */
+    @Synchronized
+    internal fun snapshotTo(dest: File) {
+        if (helper != null && file.exists()) {
+            db().rawQuery("PRAGMA wal_checkpoint(FULL)", null).use { it.moveToFirst() }
+        }
+        dest.mkdirs()
+        val parent = file.parentFile ?: return
+        dbFiles(parent).forEach { it.copyTo(File(dest, it.name), overwrite = true) }
+    }
+
+    /** Closes the database and puts [src] back in its place. The next use reopens it. */
+    @Synchronized
+    internal fun restoreSnapshot(src: File) {
+        helper?.close()
+        helper = null
+        val parent = file.parentFile ?: return
+        parent.mkdirs()
+        dbFiles(parent).forEach { it.delete() }
+        src.listFiles { f -> f.isFile }?.forEach { it.copyTo(File(parent, it.name), overwrite = true) }
+    }
+
+    private fun dbFiles(parent: File): List<File> =
+        parent.listFiles { f -> f.isFile && (f.name == file.name || f.name.startsWith(file.name + "-")) }?.toList()
+            ?: emptyList()
+
     private fun decode(id: Long, at: Long, iv: ByteArray, body: ByteArray): TwinEntry? = runCatching {
         val json = JSONObject(String(cipher.open(TwinCipher.Sealed(iv, body), aad(at)), Charsets.UTF_8))
         TwinEntry(id, at, json.getString("t"), json.optString("p").takeIf { it.isNotEmpty() })

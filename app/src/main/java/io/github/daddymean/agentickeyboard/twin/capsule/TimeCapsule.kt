@@ -186,8 +186,27 @@ class CapsuleStore(private val dir: File, private val cipher: TwinCipher) {
     @Synchronized
     fun delete(id: String) { require(id.matches(ID)); File(dir, id + SUFFIX).delete() }
 
+    /** True when a sealed capsule with this id is already on disk. */
+    @Synchronized
+    internal fun contains(id: String): Boolean = id.matches(ID) && File(dir, id + SUFFIX).exists()
+
     @Synchronized
     fun deleteAll() { dir.deleteRecursively() }
+
+    /** Copies the sealed capsule files for a rollback. */
+    @Synchronized
+    internal fun snapshotTo(dest: File) {
+        dest.mkdirs()
+        dir.listFiles { f -> f.isFile }?.forEach { it.copyTo(File(dest, it.name), overwrite = true) }
+    }
+
+    /** Replaces the capsule directory's files with [src]. */
+    @Synchronized
+    internal fun restoreSnapshot(src: File) {
+        dir.mkdirs()
+        dir.listFiles { f -> f.isFile }?.forEach { it.delete() }
+        src.listFiles { f -> f.isFile }?.forEach { it.copyTo(File(dir, it.name), overwrite = true) }
+    }
 
     companion object {
         private const val SUFFIX = ".sealed"
