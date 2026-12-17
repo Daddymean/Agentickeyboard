@@ -81,6 +81,39 @@ data class MergeSummary(
     }
 }
 
+/**
+ * Caps for one `.aktb` archive, shared by the writer, the read-back check and restore.
+ * Bytes are the expanded plaintext of each ZIP entry, counted as they are read or
+ * written. ZIP sizes are not consulted.
+ *
+ * The production values fit journal recordings: FLAC here is 48 kHz mono, so 256 MiB
+ * is hours of speech and still covers that audio base64-encoded inside one capsule.
+ * 2 GiB is the expanded total. 20_000 names covers the manifest plus messages, journal
+ * rows, one file per recording and capsules. 8 MiB is the pretty-printed manifest.
+ * A backup that would exceed any of these is not written, so one that succeeds can be opened again.
+ */
+data class ArchiveLimits(
+    val maxEntries: Int,
+    val maxEntryBytes: Long,
+    val maxTotalBytes: Long,
+    val maxManifestBytes: Long,
+) {
+    init {
+        require(maxEntries >= 1) { "maxEntries" }
+        require(maxEntryBytes >= 1L) { "maxEntryBytes" }
+        require(maxTotalBytes >= 1L) { "maxTotalBytes" }
+        require(maxManifestBytes >= 1L) { "maxManifestBytes" }
+    }
+
+    companion object {
+        const val MAX_ENTRIES = 20_000
+        const val MAX_ENTRY_BYTES = 256L * 1024 * 1024
+        const val MAX_TOTAL_BYTES = 2L * 1024 * 1024 * 1024
+        const val MAX_MANIFEST_BYTES = 8L * 1024 * 1024
+        val DEFAULT = ArchiveLimits(MAX_ENTRIES, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES, MAX_MANIFEST_BYTES)
+    }
+}
+
 /** The backup could not be used; nothing on the phone was changed. */
 class TwinBackupError(message: String) : Exception(message)
 
@@ -113,7 +146,9 @@ class TwinBackupError(message: String) : Exception(message)
  * backup's different record is added under a new id, with journal, audio, memory and
  * rejected-source references rewritten so nothing dangles. There is no overwrite and
  * no replace. A failure while writing restores the store files from a snapshot taken
- * before the write.
+ * before the write. [ArchiveLimits] is the same cap on the way out and the way in:
+ * duplicate names and directories are refused before their bytes are kept, entry names
+ * stay on the allow-list, and the caps are enforced while the bytes stream.
  */
 class TwinBackup(
     private val twin: TwinStore,
@@ -124,36 +159,52 @@ class TwinBackup(
     /**
      * Test hook: throw after this many successful store writes so a rollback can be
      * proven. Null disables it. Never set from production code.
+     * When [abandonInsteadOfRollback] is set, the throw leaves the recovery marker in
+     * place so the next call can put the snapshot back.
      */
     internal var failAfterSuccessfulWrites: Int? = null
+    internal var abandonInsteadOfRollback: Boolean = false
     internal var successfulWrites: Int = 0
 
-    fun backup(out: OutputStream, passphrase: CharArray, nowMillis: Long, iterations: Int = PassphraseArchive.ITERATIONS): BackupSummary {
+    fun backup(
+        out: OutputStream,
+        passphrase: CharArray,
+        nowMillis: Long,
+        iterations: Int = PassphraseArchive.ITERATIONS,
+        limits: ArchiveLimits = ArchiveLimits.DEFAULT,
+    ): BackupSummary {
         recoverIfNeeded()
         val normalized = TwinExporter.normalize(passphrase)
         try {
-            return write(PassphraseArchive.Writer(out, normalized, iterations), nowMillis)
+            return write(PassphraseArchive.Writer(out, normalized, iterations), nowMillis, limits)
         } finally {
             normalized.fill('\u0000')
         }
     }
 
-    private fun write(writer: PassphraseArchive.Writer, nowMillis: Long): BackupSummary {
+    private fun write(writer: PassphraseArchive.Writer, nowMillis: Long, limits: ArchiveLimits): BackupSummary {
         var messages = 0
         var records = 0
         var recordings = 0
         var capsuleCount = 0
         val vault = memory.load()
         val files = JSONObject()
+        var entries = 0
+        var total = 0L
         writer.use { enc ->
             val zip = ZipOutputStream(NonClosing(enc))
-            fun entry(name: String, write: (OutputStream) -> Unit) {
+            fun entry(name: String, manifest: Boolean = false, writeBody: (OutputStream) -> Unit) {
+                leafFor(name)
+                entries++
+                if (entries > limits.maxEntries || total >= limits.maxTotalBytes) throw TwinBackupError(TOO_BIG)
+                val cap = minOf(if (manifest) limits.maxManifestBytes else limits.maxEntryBytes, limits.maxTotalBytes - total)
                 zip.putNextEntry(ZipEntry(name).apply { time = nowMillis })
                 val digest = MessageDigest.getInstance("SHA-256")
-                val counting = Hashing(zip, digest)
-                write(counting)
+                val counting = Hashing(zip, digest, cap)
+                writeBody(counting)
                 zip.closeEntry()
-                files.put(name, JSONObject().put("sha256", hex(digest.digest())).put("bytes", counting.count))
+                total += counting.count
+                if (!manifest) files.put(name, JSONObject().put("sha256", hex(digest.digest())).put("bytes", counting.count))
             }
 
             entry(MESSAGES) { o ->
@@ -198,9 +249,7 @@ class TwinBackup(
                 .put("counts", JSONObject().put("messages", messages).put("journal_records", records)
                     .put("recordings", recordings).put("memories", vault.memories.size).put("capsules", capsuleCount))
                 .put("files", files)
-            zip.putNextEntry(ZipEntry(MANIFEST).apply { time = nowMillis })
-            zip.write(manifest.toString(2).toByteArray(Charsets.UTF_8))
-            zip.closeEntry()
+            entry(MANIFEST, manifest = true) { it.write(manifest.toString(2).toByteArray(Charsets.UTF_8)) }
             zip.finish()
         }
         return BackupSummary(messages, records, recordings, vault.memories.size, capsuleCount)
@@ -217,12 +266,17 @@ class TwinBackup(
      * they are verified; it is wiped before this returns, success or failure.
      * Throws [TwinBackupError] with nothing changed on any verification failure.
      */
-    fun restore(input: InputStream, passphrase: CharArray, spoolDir: File): BackupSummary {
+    fun restore(
+        input: InputStream,
+        passphrase: CharArray,
+        spoolDir: File,
+        limits: ArchiveLimits = ArchiveLimits.DEFAULT,
+    ): BackupSummary {
         recoverIfNeeded()
         requireEmpty()
         val normalized = TwinExporter.normalize(passphrase)
         try {
-            val parsed = openParsed(input, normalized, spoolDir)
+            val parsed = openParsed(input, normalized, spoolDir, limits)
             protectedWrite("Restore failed partway and was rolled back. Nothing was kept.") {
                 applyExact(parsed)
             }
@@ -238,11 +292,16 @@ class TwinBackup(
      * except to read what is already there. [spoolDir] keeps decrypted recordings
      * until [commitMerge] or [MergePlan.discard].
      */
-    fun previewMerge(input: InputStream, passphrase: CharArray, spoolDir: File): MergePlan {
+    fun previewMerge(
+        input: InputStream,
+        passphrase: CharArray,
+        spoolDir: File,
+        limits: ArchiveLimits = ArchiveLimits.DEFAULT,
+    ): MergePlan {
         recoverIfNeeded()
         val normalized = TwinExporter.normalize(passphrase)
         try {
-            val parsed = openParsed(input, normalized, spoolDir)
+            val parsed = openParsed(input, normalized, spoolDir, limits)
             val resolved = plan(parsed)
             return MergePlan(resolved.summary, resolved.fingerprint, parsed, spoolDir)
         } catch (e: Exception) {
@@ -276,8 +335,8 @@ class TwinBackup(
         }
     }
 
-    private fun openParsed(input: InputStream, passphrase: CharArray, spoolDir: File): Parsed = try {
-        spoolAndParse(input, passphrase, spoolDir)
+    private fun openParsed(input: InputStream, passphrase: CharArray, spoolDir: File, limits: ArchiveLimits): Parsed = try {
+        spoolAndParse(input, passphrase, spoolDir, limits)
     } catch (e: TwinBackupError) {
         throw e
     } catch (e: Exception) {
@@ -305,53 +364,9 @@ class TwinBackup(
     )
 
     /** Decrypts, hash-checks and parses everything. Touches no store. */
-    private fun spoolAndParse(input: InputStream, passphrase: CharArray, spoolDir: File): Parsed {
-        spoolDir.mkdirs()
-        val spooled = LinkedHashMap<String, Pair<File, Pair<String, Long>>>()
-        var manifest: JSONObject? = null
-        val reader = PassphraseArchive.Reader(input, passphrase)
-        ZipInputStream(reader).use { zip ->
-            while (true) {
-                val e = zip.nextEntry ?: break
-                if (e.isDirectory || e.name in spooled) {
-                    throw TwinBackupError("That file contains an entry this version refuses. Nothing was changed.")
-                }
-                // The leaf is a fixed name or a regex capture, never the raw entry name.
-                val safe = spoolFile(spoolDir, e.name)
-                if (e.name == MANIFEST) {
-                    manifest = JSONObject(zip.readBytes().toString(Charsets.UTF_8))
-                } else {
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    var n = 0L
-                    safe.outputStream().use { out ->
-                        val buf = ByteArray(65536)
-                        while (true) {
-                            val r = zip.read(buf); if (r < 0) break
-                            out.write(buf, 0, r); digest.update(buf, 0, r); n += r
-                        }
-                    }
-                    spooled[e.name] = safe to (hex(digest.digest()) to n)
-                }
-            }
-            // Decrypt to the very end so a truncated or tampered tail is detected.
-            val tail = ByteArray(65536)
-            while (reader.read(tail) >= 0) {
-                // Drain the authenticated tail. The read is the check.
-            }
-        }
-        val m = manifest ?: throw TwinBackupError("That file is not a twin backup (no manifest). Nothing was changed.")
-        if (m.optString("format") != FORMAT) throw TwinBackupError(
-            "That file is not a twin backup this version understands (format '${m.optString("format")}'). Nothing was changed."
-        )
-        val files = m.optJSONObject("files") ?: throw TwinBackupError("The backup's file list does not match its manifest. Nothing was changed.")
-        if (files.keys().asSequence().toSet() != spooled.keys) throw TwinBackupError("The backup's file list does not match its manifest. Nothing was changed.")
-        for ((name, v) in spooled) {
-            val f = files.optJSONObject(name) ?: throw TwinBackupError("The backup's file list does not match its manifest. Nothing was changed.")
-            if (f.optString("sha256") != v.second.first || f.optLong("bytes", -1L) != v.second.second)
-                throw TwinBackupError("The backup is damaged (hash mismatch: $name). Nothing was changed.")
-        }
-
-        fun lines(name: String): List<JSONObject> = spooled[name]?.first
+    private fun spoolAndParse(input: InputStream, passphrase: CharArray, spoolDir: File, limits: ArchiveLimits): Parsed {
+        val spooled = openZip(input, passphrase, spoolDir, limits).second
+        fun lines(name: String): List<JSONObject> = spooled[name]?.file
             ?.readLines(Charsets.UTF_8)?.filter { it.isNotBlank() }?.map(::JSONObject) ?: emptyList()
 
         val messages = lines(MESSAGES)
@@ -360,12 +375,12 @@ class TwinBackup(
         }
         val audio = spooled.filterKeys { it.startsWith(AUDIO_DIR) }
             .mapKeys { it.key.removePrefix(AUDIO_DIR).removeSuffix(".flac") }
-            .mapValues { it.value.first }
+            .mapValues { it.value.file!! }
         val referenced = records.flatMap { JournalStore.audioIds(it.body) }.toSet()
         if (!audio.keys.containsAll(referenced)) throw TwinBackupError("The backup is missing recordings its records point to. Nothing was changed.")
-        val vault = spooled[VAULT]?.let { LegacyVault.fromJson(JSONObject(it.first.readText(Charsets.UTF_8))) } ?: VaultState()
+        val vault = spooled[VAULT]?.file?.let { LegacyVault.fromJson(JSONObject(it.readText(Charsets.UTF_8))) } ?: VaultState()
         val capsuleList = spooled.filterKeys { it.startsWith(CAPSULES_DIR) }
-            .map { Capsule.fromJson(JSONObject(it.value.first.readText(Charsets.UTF_8))) }
+            .map { Capsule.fromJson(JSONObject(it.value.file!!.readText(Charsets.UTF_8))) }
         val parsed = Parsed(messages, records, audio, vault, capsuleList)
         validate(parsed)
         return parsed
@@ -730,15 +745,21 @@ class TwinBackup(
     private fun wrote() {
         successfulWrites++
         val limit = failAfterSuccessfulWrites ?: return
-        if (successfulWrites >= limit) throw IOException("injected")
+        if (successfulWrites >= limit) {
+            if (abandonInsteadOfRollback) throw AbandonedWrite()
+            throw IOException("injected")
+        }
     }
 
     /**
      * Copies every store, then runs [block]. On any failure the copies are put back,
      * so a half-written merge does not stay. A crash while [block] is running leaves
      * a marker that the next backup, restore or merge uses to put the copies back.
+     * Recovery runs first: an earlier crash's snapshot must be restored before this
+     * method replaces that directory.
      */
     private fun protectedWrite(failure: String, block: () -> Unit) {
+        recoverIfNeeded()
         val root = journal.rollbackRoot()
         root.deleteRecursively()
         root.mkdirs()
@@ -749,6 +770,8 @@ class TwinBackup(
         try {
             block()
             marker.delete()
+        } catch (e: AbandonedWrite) {
+            throw e
         } catch (e: Exception) {
             try {
                 restoreSnapshots(root)
@@ -825,11 +848,18 @@ class TwinBackup(
         }
     }
 
-    private class Hashing(out: OutputStream, private val digest: MessageDigest) : FilterOutputStream(out) {
+    /** Test-only signal: the write landed and the recovery marker was left in place. */
+    internal class AbandonedWrite : Exception()
+
+    private class Hashing(out: OutputStream, private val digest: MessageDigest, private val maxBytes: Long) : FilterOutputStream(out) {
         var count = 0L
-        override fun write(b: Int) { out.write(b); digest.update(b.toByte()); count++ }
-        override fun write(b: ByteArray, off: Int, len: Int) { out.write(b, off, len); digest.update(b, off, len); count += len }
+        override fun write(b: Int) { admit(1); out.write(b); digest.update(b.toByte()) }
+        override fun write(b: ByteArray, off: Int, len: Int) { admit(len.toLong()); out.write(b, off, len); digest.update(b, off, len) }
         override fun close() = Unit
+        private fun admit(n: Long) {
+            if (n < 0L || count > maxBytes - n) throw TwinBackupError(TOO_BIG)
+            count += n
+        }
     }
 
     private class NonClosing(out: OutputStream) : FilterOutputStream(out) {
@@ -885,6 +915,121 @@ class TwinBackup(
         private val CAPSULE_ID = Regex("[0-9a-f]{16}")
         private val JOURNAL_KEY = Regex("journal:(\\d+):([^\\s]+)")
 
+        private const val REFUSED = "That file contains an entry this version refuses. Nothing was changed."
+        private const val TOO_BIG = "That backup is larger than this version allows. Nothing was changed."
+
+        private class ZipMember(val sha256: String, val bytes: Long, val file: File?)
+
+        /**
+         * Shared by restore and [verify]. A bad name is refused before its bytes are
+         * read. Caps are counted on the stream, not from ZIP metadata. [spoolDir]
+         * receives every entry except the manifest; null only hashes. On failure the
+         * spool is removed.
+         */
+        private fun openZip(
+            input: InputStream,
+            passphrase: CharArray,
+            spoolDir: File?,
+            limits: ArchiveLimits,
+        ): Pair<JSONObject, LinkedHashMap<String, ZipMember>> {
+            if (spoolDir != null) {
+                spoolDir.deleteRecursively()
+                spoolDir.mkdirs()
+            }
+            try {
+                return readZip(input, passphrase, spoolDir, limits)
+            } catch (e: TwinBackupError) {
+                spoolDir?.deleteRecursively()
+                throw e
+            } catch (e: Exception) {
+                spoolDir?.deleteRecursively()
+                throw TwinBackupError("That file could not be opened: wrong passphrase, or it is damaged or not a twin backup. Nothing was changed.")
+            }
+        }
+
+        private fun readZip(
+            input: InputStream,
+            passphrase: CharArray,
+            spoolDir: File?,
+            limits: ArchiveLimits,
+        ): Pair<JSONObject, LinkedHashMap<String, ZipMember>> {
+            val seen = LinkedHashSet<String>()
+            val members = LinkedHashMap<String, ZipMember>()
+            var manifest: JSONObject? = null
+            var total = 0L
+            val reader = PassphraseArchive.Reader(input, passphrase)
+            ZipInputStream(reader).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    val name = entry.name
+                    if (entry.isDirectory || name.endsWith("/")) throw TwinBackupError(REFUSED)
+                    if (!seen.add(name)) throw TwinBackupError(REFUSED)
+                    if (seen.size > limits.maxEntries) throw TwinBackupError(TOO_BIG)
+                    rejectName(name)
+                    leafFor(name)
+                    val manifestEntry = name == MANIFEST
+                    val room = limits.maxTotalBytes - total
+                    if (room < 0L) throw TwinBackupError(TOO_BIG)
+                    val cap = minOf(if (manifestEntry) limits.maxManifestBytes else limits.maxEntryBytes, room)
+                    val dest = if (manifestEntry || spoolDir == null) null else spoolFile(spoolDir, name)
+                    val streamed = streamEntry(zip, dest, cap, keep = manifestEntry)
+                    total += streamed.bytes
+                    if (manifestEntry) {
+                        manifest = JSONObject(String(streamed.body, Charsets.UTF_8))
+                    } else {
+                        members[name] = ZipMember(streamed.sha256, streamed.bytes, dest)
+                    }
+                }
+                val tail = ByteArray(65536)
+                while (reader.read(tail) >= 0) {
+                    // Drain the authenticated tail. The read is the check.
+                }
+            }
+            val m = manifest ?: throw TwinBackupError("That file is not a twin backup (no manifest). Nothing was changed.")
+            if (m.optString("format") != FORMAT) throw TwinBackupError(
+                "That file is not a twin backup this version understands (format '${m.optString("format")}'). Nothing was changed."
+            )
+            val files = m.optJSONObject("files") ?: throw TwinBackupError("The backup's file list does not match its manifest. Nothing was changed.")
+            if (files.keys().asSequence().toSet() != members.keys) {
+                throw TwinBackupError("The backup's file list does not match its manifest. Nothing was changed.")
+            }
+            for ((name, member) in members) {
+                val f = files.optJSONObject(name) ?: throw TwinBackupError("The backup's file list does not match its manifest. Nothing was changed.")
+                if (f.optString("sha256") != member.sha256 || f.optLong("bytes", -1L) != member.bytes) {
+                    throw TwinBackupError("The backup is damaged (hash mismatch: $name). Nothing was changed.")
+                }
+            }
+            return m to members
+        }
+
+        private class Streamed(val sha256: String, val bytes: Long, val body: ByteArray)
+
+        private fun streamEntry(zip: ZipInputStream, dest: File?, cap: Long, keep: Boolean): Streamed {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val kept = if (keep) java.io.ByteArrayOutputStream() else null
+            var n = 0L
+            val buf = ByteArray(65536)
+            dest?.outputStream().use { out ->
+                while (true) {
+                    val r = zip.read(buf)
+                    if (r < 0) break
+                    if (n > cap - r) throw TwinBackupError(TOO_BIG)
+                    n += r
+                    digest.update(buf, 0, r)
+                    out?.write(buf, 0, r)
+                    kept?.write(buf, 0, r)
+                }
+            }
+            return Streamed(hex(digest.digest()), n, kept?.toByteArray() ?: ByteArray(0))
+        }
+
+        private fun rejectName(name: String) {
+            if (name.isEmpty() || name.length > 96 || name[0] == '/' ||
+                name.indexOf('\\') >= 0 || name.indexOf('\u0000') >= 0 || name.indexOf(':') >= 0
+            ) throw TwinBackupError(REFUSED)
+            if (name.split('/').any { it.isEmpty() || it == "." || it == ".." }) throw TwinBackupError(REFUSED)
+        }
+
         private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
 
         private fun sha256Bytes(data: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(data)
@@ -906,32 +1051,33 @@ class TwinBackup(
 
         private fun sha256(text: String): String = sha256(text.toByteArray(Charsets.UTF_8))
 
-        /**
-         * A name this format may spool. The returned leaf contains no path separators.
-         * Anything else is refused before a file is created.
-         */
-        private fun spoolFile(spoolDir: File, entryName: String): File {
-            val leaf = when (entryName) {
-                MESSAGES -> "messages.jsonl"
-                RECORDS -> "records.jsonl"
-                VAULT -> "vault.json"
-                MANIFEST -> "manifest.json"
-                else -> {
-                    val audio = AUDIO_ENTRY.matchEntire(entryName)?.groupValues?.getOrNull(1)
-                    val capsule = CAPSULE_ENTRY.matchEntire(entryName)?.groupValues?.getOrNull(1)
-                    when {
-                        audio != null -> "a_$audio.flac"
-                        capsule != null -> "c_$capsule.json"
-                        else -> throw TwinBackupError("That file contains an entry this version refuses. Nothing was changed.")
-                    }
+        /** Allow-list. The leaf has no path separators. Malformed ids fail here. */
+        private fun leafFor(entryName: String): String = when (entryName) {
+            MESSAGES -> "messages.jsonl"
+            RECORDS -> "records.jsonl"
+            VAULT -> "vault.json"
+            MANIFEST -> "manifest.json"
+            else -> {
+                val audio = AUDIO_ENTRY.matchEntire(entryName)?.groupValues?.getOrNull(1)
+                val capsule = CAPSULE_ENTRY.matchEntire(entryName)?.groupValues?.getOrNull(1)
+                when {
+                    audio != null -> "a_$audio.flac"
+                    capsule != null -> "c_$capsule.json"
+                    else -> throw TwinBackupError(REFUSED)
                 }
             }
+        }
+
+        /**
+         * A name this format may spool. The returned file is inside [spoolDir].
+         * [entryName] is not used as a path.
+         */
+        private fun spoolFile(spoolDir: File, entryName: String): File {
+            val leaf = leafFor(entryName)
             val root = spoolDir.canonicalFile
             val dest = File(root, leaf).canonicalFile
             val prefix = root.path + File.separator
-            if (!dest.path.startsWith(prefix) || dest.parentFile != root) {
-                throw TwinBackupError("That file contains an entry this version refuses. Nothing was changed.")
-            }
+            if (!dest.path.startsWith(prefix) || dest.parentFile != root) throw TwinBackupError(REFUSED)
             return dest
         }
 
@@ -1008,43 +1154,15 @@ class TwinBackup(
         }
 
         /** Verifies a backup without restoring it (the read-back check after writing). */
-        fun verify(input: InputStream, passphrase: CharArray, spoolDir: File): JSONObject {
+        fun verify(
+            input: InputStream,
+            passphrase: CharArray,
+            spoolDir: File,
+            limits: ArchiveLimits = ArchiveLimits.DEFAULT,
+        ): JSONObject {
             val normalized = TwinExporter.normalize(passphrase)
             try {
-                val seen = HashMap<String, Pair<String, Long>>()
-                var manifest: JSONObject? = null
-                val reader = PassphraseArchive.Reader(input, normalized)
-                ZipInputStream(reader).use { zip ->
-                    while (true) {
-                        val e = zip.nextEntry ?: break
-                        if (e.name == MANIFEST) {
-                            manifest = JSONObject(zip.readBytes().toString(Charsets.UTF_8))
-                        } else {
-                            spoolFile(spoolDir, e.name)
-                            val digest = MessageDigest.getInstance("SHA-256")
-                            var n = 0L
-                            val buf = ByteArray(65536)
-                            while (true) {
-                                val r = zip.read(buf); if (r < 0) break
-                                digest.update(buf, 0, r); n += r
-                            }
-                            seen[e.name] = hex(digest.digest()) to n
-                        }
-                    }
-                    val tail = ByteArray(65536)
-                    while (reader.read(tail) >= 0) {
-                        // Drain the authenticated tail. The read is the check.
-                    }
-                }
-                val m = manifest ?: error("manifest missing")
-                require(m.getString("format") == FORMAT) { "unknown format" }
-                val files = m.getJSONObject("files")
-                require(files.keys().asSequence().toSet() == seen.keys) { "file list does not match the manifest" }
-                for ((name, v) in seen) {
-                    val f = files.getJSONObject(name)
-                    require(f.getString("sha256") == v.first && f.getLong("bytes") == v.second) { "hash mismatch: $name" }
-                }
-                return m
+                return openZip(input, normalized, null, limits).first
             } finally {
                 normalized.fill('\u0000')
                 spoolDir.deleteRecursively()

@@ -33,6 +33,7 @@ import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -466,6 +467,206 @@ class TwinBackupTest {
             digest.update(file.readBytes())
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    @Test
+    fun rejectsTraversalAbsoluteAndMixedSeparators() {
+        val sentinel = sentinel()
+        for ((name, entry) in listOf(
+            "dotdot" to "../SENTINEL",
+            "nested" to "audio/../../SENTINEL",
+            "absolute" to "/twin/messages.jsonl",
+            "backslash" to "audio\\aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.flac",
+            "mixed" to "audio/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.flac\\x",
+            "drive" to "C:/twin/messages.jsonl",
+        )) {
+            assertClosed(name, sealedZip(entry to "nope".toByteArray()), tooBig = false)
+        }
+        assertArrayEquals("keep-me".toByteArray(), sentinel.readBytes())
+        assertFalse(File(dir, "evil.txt").exists())
+    }
+
+    @Test
+    fun rejectsMalformedIdsDirectoriesAndDuplicates() {
+        val audio = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        assertClosed("bad-audio", sealedZip("audio/not-a-uuid.flac" to byteArrayOf(1)), tooBig = false)
+        assertClosed("upper-audio", sealedZip("audio/${audio.uppercase()}.flac" to byteArrayOf(1)), tooBig = false)
+        assertClosed("short-capsule", sealedZip("capsules/abc.json" to byteArrayOf(1)), tooBig = false)
+        assertClosed("directory", sealedZip("capsules/" to ByteArray(0)), tooBig = false)
+        assertClosed("dup-file", sealedZip(TwinBackup.MESSAGES to byteArrayOf(1), TwinBackup.MESSAGES to byteArrayOf(2)), tooBig = false)
+        assertClosed("dup-manifest", sealedZip(TwinBackup.MANIFEST to "{}".toByteArray(), TwinBackup.MANIFEST to "{}".toByteArray()), tooBig = false)
+        assertArrayEquals("keep-me".toByteArray(), sentinel().readBytes())
+    }
+
+    @Test
+    fun rejectsOversizedEntryTotalManifestAndCount() {
+        val wide = ArchiveLimits(maxEntries = 10, maxEntryBytes = 10_000, maxTotalBytes = 10_000, maxManifestBytes = 10_000)
+        assertClosed("entry", sealedZip(TwinBackup.MESSAGES to ByteArray(17)), ArchiveLimits(10, 16, 10_000, 10_000), tooBig = true)
+        assertClosed(
+            "total",
+            sealedZip(TwinBackup.MESSAGES to ByteArray(10), TwinBackup.RECORDS to ByteArray(10)),
+            ArchiveLimits(10, 100, 15, 100),
+            tooBig = true,
+        )
+        assertClosed(
+            "manifest",
+            sealedZip(TwinBackup.MESSAGES to byteArrayOf(1), TwinBackup.MANIFEST to ByteArray(64) { 'a'.code.toByte() }),
+            ArchiveLimits(10, 10_000, 10_000, 32),
+            tooBig = true,
+        )
+        assertClosed(
+            "count",
+            sealedZip(TwinBackup.MESSAGES to byteArrayOf(1), TwinBackup.RECORDS to byteArrayOf(1), TwinBackup.MANIFEST to "{}".toByteArray()),
+            ArchiveLimits(2, 1000, 1000, 1000),
+            tooBig = true,
+        )
+        // The roomy cap still refuses a name that is not on the allow-list.
+        assertClosed("wide-still-refuses", sealedZip("../SENTINEL" to byteArrayOf(1)), wide, tooBig = false)
+        assertArrayEquals("keep-me".toByteArray(), sentinel().readBytes())
+    }
+
+    @Test
+    fun writerAndReaderShareLimits() {
+        val source = stores("source").also(::seed)
+        val before = picture(source)
+        val roomy = ArchiveLimits(100, 1_000_000, 5_000_000, 1_000_000)
+        val out = ByteArrayOutputStream()
+        val summary = source.backup().backup(out, pass.copyOf(), 1_700_000_000_000, fast, roomy)
+        val archive = out.toByteArray()
+        val manifest = TwinBackup.verify(archive.inputStream(), pass.copyOf(), File(dir, "spool-verify-limits"), roomy)
+        assertEquals(TwinBackup.FORMAT, manifest.getString("format"))
+        val target = stores("target")
+        val restored = target.backup().restore(archive.inputStream(), pass.copyOf(), File(dir, "spool-restore-limits"), roomy)
+        assertEquals(summary.messages, restored.messages)
+        assertEquals(summary.journalRecords, restored.journalRecords)
+        assertEquals(summary.recordings, restored.recordings)
+        assertFalse(File(dir, "spool-restore-limits").exists())
+
+        val tight = runCatching { source.backup().backup(ByteArrayOutputStream(), pass.copyOf(), 1_700_000_000_000, fast, ArchiveLimits(2, 1_000_000, 5_000_000, 1_000_000)) }
+        assertTrue(tight.exceptionOrNull() is TwinBackupError)
+        assertEquals(before, picture(source))
+        val partial = ByteArrayOutputStream()
+        runCatching { source.backup().backup(partial, pass.copyOf(), 1_700_000_000_000, fast, ArchiveLimits(100, 8, 5_000_000, 1_000_000)) }
+        val fresh = stores("fresh")
+        fresh.twin.restore(1, "stay", null, 1)
+        val stayed = picture(fresh)
+        val opened = runCatching { fresh.backup().restore(partial.toByteArray().inputStream(), pass.copyOf(), File(dir, "spool-partial"), ArchiveLimits.DEFAULT) }
+        assertTrue(opened.isFailure)
+        assertEquals(stayed, picture(fresh))
+        assertFalse(File(dir, "spool-partial").exists())
+        source.close(); target.close(); fresh.close()
+    }
+
+    @Test
+    fun cancelClearsThePlaintextSpool() {
+        val source = stores("source").also(::seed)
+        val archive = backupBytes(source)
+        val target = stores("target")
+        val spool = File(dir, "spool-cancel")
+        val plan = target.backup().previewMerge(archive.inputStream(), pass.copyOf(), spool)
+        assertTrue(spool.isDirectory && spool.list()?.isNotEmpty() == true)
+        plan.discard()
+        assertFalse(spool.exists())
+        val bad = File(dir, "spool-bad")
+        val failed = runCatching { target.backup().previewMerge(sealedZip("../SENTINEL" to byteArrayOf(1)).inputStream(), pass.copyOf(), bad) }
+        assertTrue(failed.exceptionOrNull() is TwinBackupError)
+        assertFalse(bad.exists())
+        source.close(); target.close()
+    }
+
+    @Test
+    fun interruptedWriteIsRecoveredFromTheMarker() {
+        val sentinel = sentinel()
+        val source = stores("source")
+        seedArchive(source)
+        val archive = archiveBytes(source)
+        val target = stores("target")
+        seedDevice(target)
+        val engine = target.backup()
+        val plan = engine.previewMerge(archive.inputStream(), pass.copyOf(), File(dir, "spool-abandon"))
+        val before = picture(target)
+        val digest = digest(File(dir, "target"))
+        engine.failAfterSuccessfulWrites = 1
+        engine.abandonInsteadOfRollback = true
+        val abandoned = runCatching { engine.commitMerge(plan) }
+        assertTrue(abandoned.exceptionOrNull() is TwinBackup.AbandonedWrite)
+        assertTrue(engine.successfulWrites >= 1)
+        assertFalse(digest == digest(File(dir, "target")))
+        assertTrue(File(dir, "twin-rollback").isDirectory)
+        assertFalse(File(dir, "spool-abandon").exists())
+        engine.abandonInsteadOfRollback = false
+        target.backup().isEmpty()
+        assertEquals(digest, digest(File(dir, "target")))
+        assertEquals(before, picture(target))
+        assertFalse(File(dir, "twin-rollback").exists())
+        assertArrayEquals("keep-me".toByteArray(), sentinel.readBytes())
+        source.close(); target.close()
+    }
+
+    private fun sentinel(): File {
+        val file = File(dir, "SENTINEL")
+        if (!file.exists()) file.writeBytes("keep-me".toByteArray())
+        return file
+    }
+
+    /** Stored ZIP, including duplicate names. [ZipOutputStream] refuses those itself. */
+    private fun sealedZip(vararg entries: Pair<String, ByteArray>): ByteArray {
+        val locals = ByteArrayOutputStream()
+        val central = ByteArrayOutputStream()
+        var offset = 0
+        fun leInt(o: ByteArrayOutputStream, v: Int) { o.write(v); o.write(v ushr 8); o.write(v ushr 16); o.write(v ushr 24) }
+        fun leShort(o: ByteArrayOutputStream, v: Int) { o.write(v and 0xff); o.write((v ushr 8) and 0xff) }
+        for ((name, data) in entries) {
+            val nameBytes = name.toByteArray(Charsets.UTF_8)
+            val crc = CRC32().apply { update(data) }.value.toInt()
+            val local = ByteArrayOutputStream()
+            leInt(local, 0x04034b50)
+            leShort(local, 20); leShort(local, 0); leShort(local, 0); leShort(local, 0); leShort(local, 0)
+            leInt(local, crc); leInt(local, data.size); leInt(local, data.size)
+            leShort(local, nameBytes.size); leShort(local, 0)
+            local.write(nameBytes); local.write(data)
+            val localBytes = local.toByteArray()
+            locals.write(localBytes)
+            leInt(central, 0x02014b50)
+            leShort(central, 20); leShort(central, 20); leShort(central, 0); leShort(central, 0)
+            leShort(central, 0); leShort(central, 0)
+            leInt(central, crc); leInt(central, data.size); leInt(central, data.size)
+            leShort(central, nameBytes.size); leShort(central, 0); leShort(central, 0)
+            leShort(central, 0); leShort(central, 0); leInt(central, 0); leInt(central, offset)
+            central.write(nameBytes)
+            offset += localBytes.size
+        }
+        val centralBytes = central.toByteArray()
+        val out = ByteArrayOutputStream()
+        locals.writeTo(out)
+        val centralStart = out.size()
+        out.write(centralBytes)
+        leInt(out, 0x06054b50.toInt())
+        leShort(out, 0); leShort(out, 0); leShort(out, entries.size); leShort(out, entries.size)
+        leInt(out, centralBytes.size); leInt(out, centralStart); leShort(out, 0)
+        val sealed = ByteArrayOutputStream()
+        PassphraseArchive.Writer(sealed, pass.copyOf(), fast).use { it.write(out.toByteArray()) }
+        return sealed.toByteArray()
+    }
+
+    private fun assertClosed(name: String, bytes: ByteArray, limits: ArchiveLimits = ArchiveLimits.DEFAULT, tooBig: Boolean) {
+        sentinel()
+        val target = stores("target-$name")
+        target.twin.restore(1, "stay", null, 1)
+        val before = picture(target)
+        val digest = digest(File(dir, "target-$name"))
+        val spool = File(dir, "spool-$name")
+        val preview = runCatching { target.backup().previewMerge(bytes.inputStream(), pass.copyOf(), spool, limits) }
+        assertTrue(name, preview.exceptionOrNull() is TwinBackupError)
+        val message = preview.exceptionOrNull()!!.message ?: ""
+        assertTrue(name + ": " + message, if (tooBig) message.contains("larger") else message.contains("refuses"))
+        val verified = runCatching { TwinBackup.verify(bytes.inputStream(), pass.copyOf(), File(dir, "verify-$name"), limits) }
+        assertTrue(name, verified.exceptionOrNull() is TwinBackupError)
+        assertFalse(name, spool.exists())
+        assertFalse(name, File(dir, "verify-$name").exists())
+        assertEquals(name, before, picture(target))
+        assertEquals(name, digest, digest(File(dir, "target-$name")))
+        target.close()
     }
 
     private fun sha(bytes: ByteArray): String =
