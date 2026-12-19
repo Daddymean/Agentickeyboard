@@ -11,6 +11,8 @@ enum class TwinAction(val risk: TwinActionPolicy.Risk, val label: String) {
     SEAL_CAPSULE(TwinActionPolicy.Risk.WRITE, "Seal a time capsule"),
     DELETE_CAPSULE(TwinActionPolicy.Risk.DANGEROUS, "Delete a time capsule"),
     EXPORT(TwinActionPolicy.Risk.SENSITIVE, "Save an encrypted export"),
+    BACKUP_TWIN(TwinActionPolicy.Risk.SENSITIVE, "Save an encrypted twin backup"),
+    RESTORE_BACKUP(TwinActionPolicy.Risk.DANGEROUS, "Restore a twin backup"),
     SAVE_RELEASE_ARCHIVE(TwinActionPolicy.Risk.SENSITIVE, "Save a release archive"),
     SAVE_SHARE_CARDS(TwinActionPolicy.Risk.SENSITIVE, "Save share cards and the key file"),
     REISSUE_SHARE_CARDS(TwinActionPolicy.Risk.DANGEROUS, "Reissue all share cards"),

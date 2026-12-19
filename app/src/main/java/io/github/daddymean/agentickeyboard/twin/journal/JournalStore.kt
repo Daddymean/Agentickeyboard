@@ -51,6 +51,35 @@ class JournalStore(
         })
     }
 
+    /**
+     * Backup restore: inserts one record under its original id, so memory source
+     * references stay valid. Fails if the id is taken; restore only runs into an
+     * empty store. The body is stored as backed up (it already carries kind/v).
+     */
+    @Synchronized
+    fun restore(record: JournalRecord) {
+        val payload = JSONObject(record.body.toString()).put("kind", record.kind).put("v", 1)
+            .toString().toByteArray(Charsets.UTF_8)
+        val sealed = cipher.seal(payload, aad(record.atMillis))
+        db().insertOrThrow(TABLE, null, ContentValues().apply {
+            put(COL_ID, record.id)
+            put(COL_AT, record.atMillis)
+            put(COL_IV, sealed.iv)
+            put(COL_BODY, sealed.ciphertext)
+        })
+    }
+
+    /**
+     * Backup restore: writes a recording back under [fileId], sealed as usual.
+     * Refuses to replace a recording that is already there.
+     */
+    fun writeRecording(fileId: String, input: java.io.InputStream) {
+        audioDir.mkdirs()
+        val dest = audioFile(fileId)
+        if (dest.exists()) error("recording already exists")
+        SealedAudioWriter(FileOutputStream(dest), cipher, fileId).use { input.copyTo(it) }
+    }
+
     /** Every readable record, oldest first. */
     @Synchronized
     fun all(): List<JournalRecord> {
@@ -127,6 +156,42 @@ class JournalStore(
         helper?.close()
         helper = null
     }
+
+    /** Sibling of the twin directory, never inside a store a rollback replaces. */
+    internal fun rollbackRoot(): File {
+        val parent = dir.parentFile ?: dir
+        return File(parent, "twin-rollback")
+    }
+
+    /** Copies the journal database files and sealed recordings for a rollback. */
+    @Synchronized
+    internal fun snapshotTo(dest: File) {
+        if (helper != null && file.exists()) {
+            db().rawQuery("PRAGMA wal_checkpoint(FULL)", null).use { it.moveToFirst() }
+        }
+        val dbDest = File(dest, "db").also { it.mkdirs() }
+        dbFiles().forEach { it.copyTo(File(dbDest, it.name), overwrite = true) }
+        val audioDest = File(dest, AUDIO_DIR).also { it.mkdirs() }
+        audioDir.listFiles { f -> f.isFile }?.forEach { it.copyTo(File(audioDest, it.name), overwrite = true) }
+    }
+
+    /** Closes the database and puts [src] back. The next use reopens it. */
+    @Synchronized
+    internal fun restoreSnapshot(src: File) {
+        helper?.close()
+        helper = null
+        dbFiles().forEach { it.delete() }
+        audioDir.listFiles { f -> f.isFile }?.forEach { it.delete() }
+        File(src, "db").listFiles { f -> f.isFile }?.forEach { it.copyTo(File(dir, it.name), overwrite = true) }
+        val audioSrc = File(src, AUDIO_DIR)
+        if (audioSrc.isDirectory) {
+            audioDir.mkdirs()
+            audioSrc.listFiles { f -> f.isFile }?.forEach { it.copyTo(File(audioDir, it.name), overwrite = true) }
+        }
+    }
+
+    private fun dbFiles(): List<File> =
+        dir.listFiles { f -> f.isFile && (f.name == DB_NAME || f.name.startsWith("$DB_NAME-")) }?.toList() ?: emptyList()
 
     private fun audioFile(fileId: String): File {
         require(fileId.matches(ID_PATTERN)) { "bad recording id" }

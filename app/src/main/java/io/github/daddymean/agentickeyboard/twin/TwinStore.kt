@@ -59,6 +59,24 @@ class TwinStore(
         return id
     }
 
+    /**
+     * Backup restore: inserts one entry under its original id, so references to it
+     * stay valid. Fails if the id is taken; restore only runs into an empty store.
+     */
+    @Synchronized
+    fun restore(id: Long, text: String, packageName: String?, atMillis: Long) {
+        val payload = JSONObject().put("v", 1).put("t", text).apply {
+            if (packageName != null) put("p", packageName)
+        }.toString().toByteArray(Charsets.UTF_8)
+        val sealed = cipher.seal(payload, aad(atMillis))
+        db().insertOrThrow(TABLE, null, ContentValues().apply {
+            put(COL_ID, id)
+            put(COL_AT, atMillis)
+            put(COL_IV, sealed.iv)
+            put(COL_BODY, sealed.ciphertext)
+        })
+    }
+
     @Synchronized
     fun count(): Int = if (!file.exists()) 0 else
         db().rawQuery("SELECT COUNT(*) FROM $TABLE", null).use { it.moveToFirst(); it.getInt(0) }
@@ -146,6 +164,35 @@ class TwinStore(
         helper?.close()
         helper = null
     }
+
+    /**
+     * Copies this store's database files (and only those) into [dest] for a rollback.
+     * The connection stays open; the copy is the committed file on disk.
+     */
+    @Synchronized
+    internal fun snapshotTo(dest: File) {
+        if (helper != null && file.exists()) {
+            db().rawQuery("PRAGMA wal_checkpoint(FULL)", null).use { it.moveToFirst() }
+        }
+        dest.mkdirs()
+        val parent = file.parentFile ?: return
+        dbFiles(parent).forEach { it.copyTo(File(dest, it.name), overwrite = true) }
+    }
+
+    /** Closes the database and puts [src] back in its place. The next use reopens it. */
+    @Synchronized
+    internal fun restoreSnapshot(src: File) {
+        helper?.close()
+        helper = null
+        val parent = file.parentFile ?: return
+        parent.mkdirs()
+        dbFiles(parent).forEach { it.delete() }
+        src.listFiles { f -> f.isFile }?.forEach { it.copyTo(File(parent, it.name), overwrite = true) }
+    }
+
+    private fun dbFiles(parent: File): List<File> =
+        parent.listFiles { f -> f.isFile && (f.name == file.name || f.name.startsWith(file.name + "-")) }?.toList()
+            ?: emptyList()
 
     private fun decode(id: Long, at: Long, iv: ByteArray, body: ByteArray): TwinEntry? = runCatching {
         val json = JSONObject(String(cipher.open(TwinCipher.Sealed(iv, body), aad(at)), Charsets.UTF_8))

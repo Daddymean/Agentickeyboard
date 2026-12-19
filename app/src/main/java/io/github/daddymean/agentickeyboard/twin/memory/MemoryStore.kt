@@ -48,6 +48,24 @@ class MemoryStore(private val file: File, private val cipher: TwinCipher) {
         SecureFiles.wipeAll(file)
     }
 
+    /** Copies the sealed vault and its temporary companions for a rollback. */
+    @Synchronized
+    internal fun snapshotTo(dest: File) {
+        dest.mkdirs()
+        companions().forEach { if (it.exists()) it.copyTo(File(dest, it.name), overwrite = true) }
+    }
+
+    /** Replaces the sealed vault with [src]. */
+    @Synchronized
+    internal fun restoreSnapshot(src: File) {
+        companions().forEach { if (it.exists()) it.delete() }
+        val parent = file.parentFile ?: return
+        parent.mkdirs()
+        src.listFiles { f -> f.isFile }?.forEach { it.copyTo(File(parent, it.name), overwrite = true) }
+    }
+
+    private fun companions(): List<File> = listOf(file, File(file.path + ".tmp"), File(file.path + ".old"))
+
     companion object {
         private val AAD = "memory-v1".toByteArray(Charsets.US_ASCII)
         fun file(context: Context) = File(context.noBackupFilesDir, "twin/memory.sealed")
