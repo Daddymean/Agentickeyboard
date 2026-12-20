@@ -80,13 +80,11 @@ class TwinBackupCodexFixesTest {
         dir = File(context.noBackupFilesDir, "twin-codex-test").also { it.deleteRecursively(); it.mkdirs() }
         File(context.noBackupFilesDir, "twin").deleteRecursively()
         File(context.noBackupFilesDir, "twin-rollback").deleteRecursively()
-        TwinStartupRecovery.resetForTest()
     }
 
     @After
     fun tearDown() {
         dir.deleteRecursively()
-        TwinStartupRecovery.resetForTest()
     }
 
     // Finding 1 (r4985013031): recover an interrupted restore before normal access resumes.
@@ -112,8 +110,10 @@ class TwinBackupCodexFixesTest {
         device.close()
 
         // Process restart: recovery runs before any normal reader or writer.
-        TwinStartupRecovery.resetForTest()
-        assertTrue(TwinStartupRecovery.recoverAtStartup(context))
+        // Recovery may already have run on another thread (a background twin job) before this
+        // call, so only require that the interrupted write is put back before normal access.
+        TwinStartupRecovery.recoverAtStartup(context)
+        assertFalse(File(rollback, "NEEDS_ROLLBACK").exists())
         assertFalse(rollback.exists())
 
         // Writes made after the restart must survive the next backup operation.
@@ -136,7 +136,6 @@ class TwinBackupCodexFixesTest {
         val device = production()
         device.twin.restore(1, "on phone", null, 1_000)
         device.close()
-        TwinStartupRecovery.resetForTest()
         assertFalse(TwinStartupRecovery.recoverAtStartup(context))
         val reopened = production()
         assertEquals(1, reopened.twin.count())
@@ -150,7 +149,6 @@ class TwinBackupCodexFixesTest {
         val spool = TwinStartupRecovery.spoolDir(context)
         File(spool, "messages.jsonl").also { it.parentFile!!.mkdirs() }.writeText("plaintext")
         assertTrue(spool.exists())
-        TwinStartupRecovery.resetForTest()
         TwinStartupRecovery.recoverAtStartup(context, wipeLeftoverSpool = true)
         assertFalse(spool.exists())
     }

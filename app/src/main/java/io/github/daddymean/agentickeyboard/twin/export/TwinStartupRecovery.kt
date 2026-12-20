@@ -3,7 +3,6 @@ package io.github.daddymean.agentickeyboard.twin.export
 import android.content.Context
 import io.github.daddymean.agentickeyboard.twin.TwinLearning
 import io.github.daddymean.agentickeyboard.twin.TwinVault
-import io.github.daddymean.agentickeyboard.twin.journal.JournalStore
 import io.github.daddymean.agentickeyboard.util.SafeLog
 import java.io.File
 
@@ -28,21 +27,25 @@ object TwinStartupRecovery {
     const val SPOOL_PATH = "twin/restore-spool"
 
     private val lock = Any()
-    @Volatile private var recovered = false
 
     /** Production spool directory, shared by the backup screen and startup cleanup. */
     fun spoolDir(context: Context): File = File(context.noBackupFilesDir, SPOOL_PATH)
 
     /**
-     * Recovers an interrupted restore/merge and removes a leftover spool, once per process,
-     * and again only if a later write was abandoned. Cheap (a volatile read) afterwards.
-     * Returns true when a rollback marker was found and put back.
+     * Puts back an interrupted restore/merge when the rollback marker is present.
+     * Returns true when a marker was found and put back.
+     *
+     * There is deliberately no "already recovered" flag: another thread (for example a
+     * background twin job) may call this at any time, and a cached flag could make a later
+     * call skip a marker that is still present. Every call checks the marker under [lock],
+     * which is one file-existence check when nothing was interrupted.
+     *
+     * [wipeLeftoverSpool] is set only by the process-start call: no preview from an earlier
+     * process can be confirmed after a restart, and no preview of this process exists yet.
      */
     fun recoverAtStartup(context: Context, wipeLeftoverSpool: Boolean = false): Boolean {
-        if (recovered) return false
         val app = context.applicationContext
         synchronized(lock) {
-            if (recovered) return false
             // A restore/merge running right now holds the marker on purpose.
             if (TwinBackup.protectedWriteActive) return false
             var restored = false
@@ -54,10 +57,7 @@ object TwinStartupRecovery {
                     TwinVault.capsules(app)
                 )
                 restored = engine.recoverInterrupted()
-                // Only at process start: no preview from an earlier process can be confirmed
-                // after a restart, and no preview of this process can exist yet.
                 if (wipeLeftoverSpool) spoolDir(app).deleteRecursively()
-                recovered = true
             } catch (e: Exception) {
                 // Leave the marker; the next call tries again. Never log content.
                 SafeLog.w(TAG, "Interrupted twin restore recovery did not finish", e)
@@ -65,10 +65,4 @@ object TwinStartupRecovery {
             return restored
         }
     }
-
-    /** Test hook: forget that this process already recovered. */
-    internal fun resetForTest() { recovered = false }
-
-    /** Test hook: after an abandoned write in this process, require recovery again. */
-    internal fun requireAgain() { recovered = false }
 }
