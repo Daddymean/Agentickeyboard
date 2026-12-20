@@ -71,6 +71,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -426,7 +427,15 @@ class KeyboardViewModel(
     // What the last shown proofread hint would turn the draft into. A draft that
     // becomes exactly that (the writer took the correction) is clean without asking again.
     private var proofreadOfferedText: String? = null
-    private var predictionJob: Job? = null
+    // LAB-021: one long-lived worker computes predictions instead of a new coroutine per
+    // keystroke. Requests are conflated, and [predictionGeneration] moves on whenever a
+    // newer request, a pause or an editor change makes the running computation stale, so a
+    // slow lookup for old text never lands after (or instead of) a newer result.
+    private val predictionRequests = Channel<PredictionRequest>(Channel.CONFLATED)
+    private val predictionGeneration = java.util.concurrent.atomic.AtomicInteger()
+    private var predictionWorker: Job? = null
+
+    private class PredictionRequest(val text: String, val generation: Int)
 
     // Last text pushed through setInputText; null until the first sync so the
     // initial (possibly empty) editor state still seeds predictions.
@@ -804,7 +813,7 @@ class KeyboardViewModel(
         clearProsodyTrail()
         maybePruneExpiredPersonalData()
         proofreadJob?.cancel()
-        predictionJob?.cancel()
+        predictionGeneration.incrementAndGet()
         _predictiveSuggestions.value = emptyList()
         lastSyncedText = null
         // A backspace in the next app must never splice in text from this one.
@@ -1542,7 +1551,7 @@ class KeyboardViewModel(
         if (predictiveSuggestionsPaused == paused) return
         predictiveSuggestionsPaused = paused
         if (paused) {
-            predictionJob?.cancel()
+            predictionGeneration.incrementAndGet()
             _predictiveSuggestions.value = emptyList()
         } else {
             updatePredictiveSuggestions(_inputText.value)
@@ -1550,61 +1559,86 @@ class KeyboardViewModel(
     }
 
     fun updatePredictiveSuggestions(activeText: String) {
-        // One in-flight computation at a time: a slow bigram lookup for an old
+        // One computation at a time: a slow bigram lookup for an old
         // keystroke must not land after (and overwrite) a newer result.
-        predictionJob?.cancel()
+        val generation = predictionGeneration.incrementAndGet()
         if (predictiveSuggestionsPaused) {
             _predictiveSuggestions.value = emptyList()
             return
         }
-        val requestedAt = System.nanoTime()
-        predictionJob = viewModelScope.launch {
-            when {
-                activeText.isEmpty() -> {
-                    val topWords = topVocabulary.value.take(3).map { it.word }
-                    _predictiveSuggestions.value = PredictionChip.unbound(if (topWords.isNotEmpty()) {
-                        topWords.map { it.replaceFirstChar { c -> if (c.isLowerCase()) c.titlecase() else c.toString() } }
-                    } else {
-                        listOf("Hello", "Awesome", "Got it")
-                    })
-                }
-                activeText.last().isWhitespace() -> {
-                    val previous = activeText.lastWordOrNull()
-                        ?.replace(NON_ALPHA_REGEX, "")?.lowercase().orEmpty()
-                    _predictiveSuggestions.value = PredictionChip.unbound(if (previous.length >= 2) {
-                        repository.nextWords(previous, 3)
-                    } else {
-                        emptyList()
-                    })
-                }
-                else -> {
-                    val sourceWord = activeText.lastWordOrNull().orEmpty()
-                    val lastWord = sourceWord.lowercase()
-                    val completions = if (lastWord.isNotEmpty()) {
-                        val personal = topVocabulary.value.map { it.word }
-                        val learned = learnedCorrections.value.firstOrNull { it.typo == lastWord }?.correction
-                        // KEYBOARD-019: keyboard-aware corrections, off in sensitive fields;
-                        // tap positions only while learning is allowed.
-                        val proximity = !_isSensitiveField.value
-                        val taps = if (isLearningAllowed()) TapTrail.offsetsFor(sourceWord) else null
-                        withContext(Dispatchers.Default) {
-                            LocalSpelling.shared.predictiveSuggestions(
-                                sourceWord, personal, learned, proximity = proximity, taps = taps
-                            )
-                        }
-                    } else {
-                        emptyList()
-                    }
-                    // LAB-007: an offline quick answer (math or unit conversion) leads the
-                    // strip. Unbound (sourceWord = null), so a pick is committed as inserted text.
-                    val quick = QuickAnswers.answer(activeText)
-                        ?.let { listOf(PredictionChip(it.replacement, null, label = it.label, quickAnswer = true)) }
-                        .orEmpty()
-                    _predictiveSuggestions.value =
-                        (quick + completions.map { PredictionChip(it, sourceWord) }).take(3)
-                }
+        ensurePredictionWorker()
+        predictionRequests.trySend(PredictionRequest(activeText, generation))
+    }
+
+    private fun ensurePredictionWorker() {
+        if (predictionWorker?.isActive == true) return
+        predictionWorker = viewModelScope.launch {
+            for (request in predictionRequests) {
+                val generation = request.generation
+                // Superseded while it waited: a newer request carries the newest text.
+                if (predictionStale(generation)) continue
+                val requestedAt = System.nanoTime()
+                computePredictiveSuggestions(request.text, generation)
+                LatencyMeter.record(LatencyMeter.Metric.SUGGESTIONS, System.nanoTime() - requestedAt)
             }
-            LatencyMeter.record(LatencyMeter.Metric.SUGGESTIONS, System.nanoTime() - requestedAt)
+        }
+    }
+
+    /** True when a newer request, a pause or an editor change superseded [generation]. */
+    private fun predictionStale(generation: Int): Boolean =
+        predictionGeneration.get() != generation || predictiveSuggestionsPaused
+
+    /** Publishes [chips] unless a newer request, a pause or an editor change superseded [generation]. */
+    private fun publishPredictiveSuggestions(generation: Int, chips: List<PredictionChip>) {
+        if (!predictionStale(generation)) _predictiveSuggestions.value = chips
+    }
+
+    private suspend fun computePredictiveSuggestions(activeText: String, generation: Int) {
+        when {
+            activeText.isEmpty() -> {
+                val topWords = topVocabulary.value.take(3).map { it.word }
+                publishPredictiveSuggestions(generation, PredictionChip.unbound(if (topWords.isNotEmpty()) {
+                    topWords.map { it.replaceFirstChar { c -> if (c.isLowerCase()) c.titlecase() else c.toString() } }
+                } else {
+                    listOf("Hello", "Awesome", "Got it")
+                }))
+            }
+            activeText.last().isWhitespace() -> {
+                val previous = activeText.lastWordOrNull()
+                    ?.replace(NON_ALPHA_REGEX, "")?.lowercase().orEmpty()
+                publishPredictiveSuggestions(generation, PredictionChip.unbound(if (previous.length >= 2) {
+                    repository.nextWords(previous, 3)
+                } else {
+                    emptyList()
+                }))
+            }
+            else -> {
+                val sourceWord = activeText.lastWordOrNull().orEmpty()
+                val lastWord = sourceWord.lowercase()
+                val completions = if (lastWord.isNotEmpty()) {
+                    val personal = topVocabulary.value.map { it.word }
+                    val learned = learnedCorrections.value.firstOrNull { it.typo == lastWord }?.correction
+                    // KEYBOARD-019: keyboard-aware corrections, off in sensitive fields;
+                    // tap positions only while learning is allowed.
+                    val proximity = !_isSensitiveField.value
+                    val taps = if (isLearningAllowed()) TapTrail.offsetsFor(sourceWord) else null
+                    withContext(Dispatchers.Default) {
+                        LocalSpelling.shared.predictiveSuggestions(
+                            sourceWord, personal, learned, proximity = proximity, taps = taps
+                        )
+                    }
+                } else {
+                    emptyList()
+                }
+                // LAB-007: an offline quick answer (math or unit conversion) leads the
+                // strip. Unbound (sourceWord = null), so a pick is committed as inserted text.
+                val quick = QuickAnswers.answer(activeText)
+                    ?.let { listOf(PredictionChip(it.replacement, null, label = it.label, quickAnswer = true)) }
+                    .orEmpty()
+                publishPredictiveSuggestions(generation,
+                    (quick + completions.map { PredictionChip(it, sourceWord) }).take(3)
+                )
+            }
         }
     }
 
