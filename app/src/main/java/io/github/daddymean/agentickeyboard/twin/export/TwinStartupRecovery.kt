@@ -1,8 +1,11 @@
 package io.github.daddymean.agentickeyboard.twin.export
 
 import android.content.Context
-import io.github.daddymean.agentickeyboard.twin.TwinLearning
-import io.github.daddymean.agentickeyboard.twin.TwinVault
+import io.github.daddymean.agentickeyboard.twin.KeystoreTwinCipher
+import io.github.daddymean.agentickeyboard.twin.TwinStore
+import io.github.daddymean.agentickeyboard.twin.capsule.CapsuleStore
+import io.github.daddymean.agentickeyboard.twin.journal.JournalStore
+import io.github.daddymean.agentickeyboard.twin.memory.MemoryStore
 import io.github.daddymean.agentickeyboard.util.SafeLog
 import java.io.File
 
@@ -50,11 +53,17 @@ object TwinStartupRecovery {
             if (TwinBackup.protectedWriteActive) return false
             var restored = false
             try {
+                // Build stores for this context's own noBackupFilesDir instead of the cached
+                // TwinLearning/TwinVault singletons. Under Robolectric each test gets a fresh
+                // noBackupFilesDir while those singletons can still point at an earlier test's
+                // directory, which would make recovery look in the wrong place. On a phone the
+                // directory never changes, so these are the same files the singletons use.
+                val cipher = KeystoreTwinCipher()
                 val engine = TwinBackup(
-                    TwinLearning.store(app),
-                    TwinVault.journal(app),
-                    TwinVault.memory(app),
-                    TwinVault.capsules(app)
+                    TwinStore(app, TwinStore.storeFile(app), cipher),
+                    JournalStore(app, JournalStore.dir(app), cipher),
+                    MemoryStore(MemoryStore.file(app), cipher),
+                    CapsuleStore(CapsuleStore.dir(app), cipher)
                 )
                 restored = engine.recoverInterrupted()
                 if (wipeLeftoverSpool) spoolDir(app).deleteRecursively()
