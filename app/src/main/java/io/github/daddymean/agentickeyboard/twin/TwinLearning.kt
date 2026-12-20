@@ -114,11 +114,36 @@ object TwinLearning {
             val never = TwinPreferences(appContext).neverLearnPhrases
             if (never.isNotEmpty() && runCatching { NeverLearnPhrases.matches(candidate.text, never, phraseKey) }.getOrDefault(true)) return@launch
             val text = TwinTextFilter.prepare(candidate.text) ?: return@launch
+            // An interrupted restore/merge is put back before this write, not at the next backup.
+            io.github.daddymean.agentickeyboard.twin.export.TwinStartupRecovery.recoverAtStartup(appContext)
             runCatching { writer(appContext).write(text, candidate.packageName, candidate.atMillis) }
                 .onFailure { SafeLog.w(TAG, "Twin entry was not stored", it) }
         }
     }
 
     /** Runs [block] on the twin worker, after any queued writes. */
-    suspend fun <T> onWorker(block: () -> T): T = withContext(worker) { block() }
+    suspend fun <T> onWorker(block: () -> T): T = withContext(worker) {
+        recoveryContext?.let { io.github.daddymean.agentickeyboard.twin.export.TwinStartupRecovery.recoverAtStartup(it) }
+        block()
+    }
+
+    @Volatile private var recoveryContext: Context? = null
+
+    /**
+     * Remembers the application context so [onWorker] can put back an interrupted restore or
+     * merge before any normal twin read or write. Called once from the application.
+     */
+    fun installRecovery(context: Context) {
+        recoveryContext = context.applicationContext
+        // Synchronous, so it finishes before any component of this process can touch the stores.
+        io.github.daddymean.agentickeyboard.twin.export.TwinStartupRecovery.recoverAtStartup(context.applicationContext, wipeLeftoverSpool = true)
+    }
+
+    /**
+     * Discards a merge preview that was never delivered to its screen, on the twin worker,
+     * after any preview still running there has finished.
+     */
+    fun discardLater(plan: io.github.daddymean.agentickeyboard.twin.export.TwinBackup.MergePlan) {
+        scope.launch { runCatching { plan.discard() } }
+    }
 }

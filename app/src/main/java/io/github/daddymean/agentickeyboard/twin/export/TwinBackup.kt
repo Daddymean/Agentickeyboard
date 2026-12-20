@@ -538,6 +538,13 @@ class TwinBackup(
             }
         }
 
+        // Journal-to-journal references (answers to kids' questions, saved interview sessions)
+        // follow the complete record map, so a remapped question keeps its answers.
+        for (i in recordWrites.indices) {
+            val rec = recordWrites[i]
+            recordWrites[i] = JournalRecord(rec.id, rec.atMillis, rec.kind, remapKidQuestionRefs(rec.body, recordMap))
+        }
+
         val messageIds = LongIds(deviceMessages.map { it.id }.toSet(), p.messages.map { it.getLong("id") }.toSet())
         val messageByHash = HashMap<String, Long>()
         for (m in deviceMessages) messageByHash.putIfAbsent(messageHash(m.text, m.packageName, m.atMillis), m.id)
@@ -759,6 +766,15 @@ class TwinBackup(
      * method replaces that directory.
      */
     private fun protectedWrite(failure: String, block: () -> Unit) {
+        synchronized(writeLock) { protectedWrites++ }
+        try {
+            protectedWriteLocked(failure, block)
+        } finally {
+            synchronized(writeLock) { protectedWrites-- }
+        }
+    }
+
+    private fun protectedWriteLocked(failure: String, block: () -> Unit) {
         recoverIfNeeded()
         val root = journal.rollbackRoot()
         root.deleteRecursively()
@@ -785,15 +801,29 @@ class TwinBackup(
         }
     }
 
-    private fun recoverIfNeeded() {
+    /**
+     * Puts back the stores an interrupted restore or merge left half-written, if the rollback
+     * marker is present. Called by every backup operation and, at process start and before
+     * normal twin access, by [TwinStartupRecovery]. Does nothing while a protected write is
+     * running in this process. Returns true when a marker was found and put back.
+     */
+    internal fun recoverInterrupted(): Boolean {
+        synchronized(writeLock) {
+            if (protectedWrites > 0) return false
+            return recoverIfNeeded()
+        }
+    }
+
+    private fun recoverIfNeeded(): Boolean {
         val root = journal.rollbackRoot()
         val marker = File(root, "NEEDS_ROLLBACK")
         if (!marker.exists()) {
             if (root.exists()) root.deleteRecursively()
-            return
+            return false
         }
         restoreSnapshots(root)
         root.deleteRecursively()
+        return true
     }
 
     private fun snapshotInto(root: File) {
@@ -900,6 +930,14 @@ class TwinBackup(
     }
 
     companion object {
+        /** Serializes protected writes and recovery across [TwinBackup] instances in this process. */
+        private val writeLock = Any()
+        private var protectedWrites = 0
+
+        /** True while a restore or merge is writing, so startup recovery must not roll it back. */
+        internal val protectedWriteActive: Boolean
+            get() = synchronized(writeLock) { protectedWrites > 0 }
+
         const val FORMAT = "agentickeyboard-twin-backup-v1"
         const val FILE_EXTENSION = ".aktb"
         const val MESSAGES = "twin/messages.jsonl"
@@ -913,6 +951,7 @@ class TwinBackup(
         private val CAPSULE_ENTRY = Regex("capsules/([0-9a-f]{16})\\.json")
         private val RECORDING_ID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
         private val CAPSULE_ID = Regex("[0-9a-f]{16}")
+        private const val KID_PREFIX = "KQ-"
         private val JOURNAL_KEY = Regex("journal:(\\d+):([^\\s]+)")
 
         private const val REFUSED = "That file contains an entry this version refuses. Nothing was changed."
@@ -1126,6 +1165,31 @@ class TwinBackup(
                 if (id.isEmpty()) continue
                 val mapped = audioMap[id] ?: throw TwinBackupError("The backup is missing recordings its records point to. Nothing was changed.")
                 o.put("file", mapped)
+            }
+            return copy
+        }
+
+        /**
+         * Rewrites `KQ-<record id>` references: an answer's `promptId`, and the `prompts` of a saved
+         * interview session. Only ids the archive carried are mapped; anything else is left as is.
+         */
+        private fun remapKidQuestionRefs(body: JSONObject, recordMap: Map<Long, Long>): JSONObject {
+            val copy = JSONObject(body.toString())
+            fun mapped(promptId: String): String? {
+                if (!promptId.startsWith(KID_PREFIX)) return null
+                val old = promptId.substring(KID_PREFIX.length).toLongOrNull() ?: return null
+                val target = recordMap[old] ?: return null
+                return if (target == old) null else KID_PREFIX + target
+            }
+            if (copy.has("promptId") && !copy.isNull("promptId")) {
+                mapped(copy.optString("promptId"))?.let { copy.put("promptId", it) }
+            }
+            val prompts = copy.optJSONArray("prompts")
+            if (prompts != null) {
+                for (i in 0 until prompts.length()) {
+                    val v = prompts.opt(i) as? String ?: continue
+                    mapped(v)?.let { prompts.put(i, it) }
+                }
             }
             return copy
         }

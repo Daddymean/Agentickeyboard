@@ -95,14 +95,25 @@ class JournalStore(
     fun count(): Int = if (!file.exists()) 0 else
         db().rawQuery("SELECT COUNT(*) FROM $TABLE", null).use { it.moveToFirst(); it.getInt(0) }
 
-    /** Deletes one record and any recordings it references. */
+    /**
+     * Deletes one record and the recordings it references, except a recording that another
+     * saved record still references. A merge can leave two different records pointing at one
+     * identical recording, and deleting either must not destroy the other's audio.
+     */
     @Synchronized
     fun delete(id: Long): Boolean {
         if (!file.exists()) return false
         val record = db().rawQuery("SELECT $COL_ID, $COL_AT, $COL_IV, $COL_BODY FROM $TABLE WHERE $COL_ID = ?", arrayOf(id.toString()))
             .use { c -> if (c.moveToFirst()) decode(c.getLong(0), c.getLong(1), c.getBlob(2), c.getBlob(3)) else null }
-        record?.let { audioIds(it.body).forEach(::deleteAudio) }
-        return db().delete(TABLE, "$COL_ID = ?", arrayOf(id.toString())) > 0
+        val removed = db().delete(TABLE, "$COL_ID = ?", arrayOf(id.toString())) > 0
+        if (record != null) {
+            val referenced = audioIds(record.body).distinct()
+            if (referenced.isNotEmpty()) {
+                val stillUsed = all().flatMap { audioIds(it.body) }.toSet()
+                referenced.filter { it !in stillUsed }.forEach(::deleteAudio)
+            }
+        }
+        return removed
     }
 
     /** A new recording: returns its id and an encrypting stream to write FLAC into. */
