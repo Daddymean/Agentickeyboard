@@ -109,11 +109,31 @@ class JournalStore(
         if (record != null) {
             val referenced = audioIds(record.body).distinct()
             if (referenced.isNotEmpty()) {
-                val stillUsed = all().flatMap { audioIds(it.body) }.toSet()
-                referenced.filter { it !in stillUsed }.forEach(::deleteAudio)
+                // all() skips rows that fail to decrypt. Such a row may reference the shared
+                // recording, so if any remaining row is unreadable, keep the audio (fail closed).
+                val scan = scanRecords()
+                if (scan.unreadable == 0) {
+                    val stillUsed = scan.records.flatMap { audioIds(it.body) }.toSet()
+                    referenced.filter { it !in stillUsed }.forEach(::deleteAudio)
+                }
             }
         }
         return removed
+    }
+
+    private class RecordScan(val records: List<JournalRecord>, val unreadable: Int)
+
+    /** Every row, plus how many rows could not be decrypted or parsed. */
+    private fun scanRecords(): RecordScan {
+        val out = ArrayList<JournalRecord>()
+        var unreadable = 0
+        db().rawQuery("SELECT $COL_ID, $COL_AT, $COL_IV, $COL_BODY FROM $TABLE ORDER BY $COL_AT, $COL_ID", null).use { c ->
+            while (c.moveToNext()) {
+                val decoded = decode(c.getLong(0), c.getLong(1), c.getBlob(2), c.getBlob(3))
+                if (decoded == null) unreadable++ else out += decoded
+            }
+        }
+        return RecordScan(out, unreadable)
     }
 
     /** A new recording: returns its id and an encrypting stream to write FLAC into. */

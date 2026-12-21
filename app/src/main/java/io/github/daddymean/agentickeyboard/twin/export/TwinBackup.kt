@@ -467,8 +467,19 @@ class TwinBackup(
             sha256(p.audio.getValue(id))
         }
 
-        val deviceRecordHash = deviceRecords.associate { it.id to journalHash(it.kind, it.atMillis, it.body, ::deviceAudio) }
-        val importRecordHash = p.records.associate { it.id to journalHash(it.kind, it.atMillis, it.body, ::importAudio) }
+        // Duplicate detection must not depend on the ids inside `KQ-<id>` references. A merge
+        // that renumbers a kid question rewrites those references, so the stored copy of an
+        // answer or session would no longer hash like the archive copy, and merging the same
+        // backup again would add it twice. Each `KQ-<id>` is therefore hashed as the content of
+        // the question it names, resolved within its own side (device or archive).
+        val deviceRawHash = deviceRecords.associate { it.id to journalHash(it.kind, it.atMillis, it.body, ::deviceAudio) }
+        val importRawHash = p.records.associate { it.id to journalHash(it.kind, it.atMillis, it.body, ::importAudio) }
+        val deviceRecordHash = deviceRecords.associate { r ->
+            r.id to journalHash(r.kind, r.atMillis, r.body, ::deviceAudio) { id -> deviceRawHash[id] }
+        }
+        val importRecordHash = p.records.associate { r ->
+            r.id to journalHash(r.kind, r.atMillis, r.body, ::importAudio) { id -> importRawHash[id] }
+        }
 
         val added = Tally()
         val dups = Tally()
@@ -1133,8 +1144,31 @@ class TwinBackup(
         private fun messageHash(text: String, pkg: String?, at: Long): String =
             sha256("$text\u0000${pkg ?: ""}\u0000$at")
 
-        private fun journalHash(kind: String, at: Long, body: JSONObject, audioHash: (String) -> String): String {
+        private fun journalHash(
+            kind: String,
+            at: Long,
+            body: JSONObject,
+            audioHash: (String) -> String,
+            kidQuestion: ((Long) -> String?)? = null,
+        ): String {
             val copy = JSONObject(body.toString())
+            if (kidQuestion != null) {
+                fun resolved(promptId: String): String? {
+                    if (!promptId.startsWith(KID_PREFIX)) return null
+                    val id = promptId.substring(KID_PREFIX.length).toLongOrNull() ?: return null
+                    return kidQuestion(id)?.let { "KQ#$it" }
+                }
+                if (copy.has("promptId") && !copy.isNull("promptId")) {
+                    resolved(copy.optString("promptId"))?.let { copy.put("promptId", it) }
+                }
+                val prompts = copy.optJSONArray("prompts")
+                if (prompts != null) {
+                    for (i in 0 until prompts.length()) {
+                        val v = prompts.opt(i) as? String ?: continue
+                        resolved(v)?.let { prompts.put(i, it) }
+                    }
+                }
+            }
             val audio = copy.optJSONArray("audio")
             if (audio != null) {
                 for (i in 0 until audio.length()) {

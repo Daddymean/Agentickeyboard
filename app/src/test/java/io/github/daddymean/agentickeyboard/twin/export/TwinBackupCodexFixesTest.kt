@@ -243,4 +243,77 @@ class TwinBackupCodexFixesTest {
         assertFalse(questions.single { it.text == "phone question" }.answered)
         source.close(); target.close()
     }
+
+    // Review blocker B1: re-merging the same archive after a kid-question renumber must add nothing.
+
+    @Test
+    fun mergingTheSameArchiveTwiceAfterKidQuestionRenumberAddsNothing() {
+        val source = stores("source")
+        record(source, 5, JournalKinds.EVENT, JSONObject().put("type", LegacyInterview.EVENT_KID_QUESTION)
+            .put("kid", "Kid 1").put("text", "backup question"))
+        record(source, 6, JournalKinds.ANSWER, answer("backup answer to kid", "KQ-5").put("child", "Kid 1"))
+        record(source, 7, JournalKinds.EVENT, JSONObject().put("type", LegacyInterview.EVENT_SESSION)
+            .put("week", "2026-12-14").put("prompts", JSONArray().put("KQ-5").put("LI-001")))
+        val archive = bytes(source)
+
+        val target = stores("target")
+        record(target, 5, JournalKinds.EVENT, JSONObject().put("type", LegacyInterview.EVENT_KID_QUESTION)
+            .put("kid", "Kid 2").put("text", "phone question"))
+        val engine = target.backup()
+        engine.commitMerge(engine.previewMerge(archive.inputStream(), pass.copyOf(), File(dir, "spool-kid-1")))
+        assertEquals(4, target.journal.all().size)
+
+        val again = engine.previewMerge(archive.inputStream(), pass.copyOf(), File(dir, "spool-kid-2"))
+        assertEquals(0, again.summary.added.journalRecords)
+        engine.commitMerge(again)
+        assertEquals(4, target.journal.all().size)
+
+        val third = engine.previewMerge(archive.inputStream(), pass.copyOf(), File(dir, "spool-kid-3"))
+        engine.commitMerge(third)
+        assertEquals(4, target.journal.all().size)
+        source.close(); target.close()
+    }
+
+    @Test
+    fun answersToDifferentKidQuestionsAreNotTreatedAsDuplicates() {
+        // Same answer text and time, but the questions differ, so both answers must be kept.
+        val source = stores("source")
+        record(source, 5, JournalKinds.EVENT, JSONObject().put("type", LegacyInterview.EVENT_KID_QUESTION)
+            .put("kid", "Kid 1").put("text", "backup question"))
+        record(source, 6, JournalKinds.ANSWER, answer("same words", "KQ-5").put("child", "Kid 1"), 6_000)
+        val archive = bytes(source)
+
+        val target = stores("target")
+        record(target, 5, JournalKinds.EVENT, JSONObject().put("type", LegacyInterview.EVENT_KID_QUESTION)
+            .put("kid", "Kid 2").put("text", "phone question"))
+        record(target, 6, JournalKinds.ANSWER, answer("same words", "KQ-5").put("child", "Kid 1"), 6_000)
+        val engine = target.backup()
+        engine.commitMerge(engine.previewMerge(archive.inputStream(), pass.copyOf(), File(dir, "spool-distinct")))
+        val answers = target.journal.all().filter { it.body.optString("text") == "same words" }
+        assertEquals(2, answers.size)
+        assertEquals(2, answers.map { it.body.getString("promptId") }.toSet().size)
+        source.close(); target.close()
+    }
+
+    // Review nit N1: an unreadable row may reference shared audio, so keep it.
+
+    @Test
+    fun deletingARecordKeepsSharedAudioWhenAnotherRowCannotBeRead() {
+        val shared = "dddddddd-0000-4000-8000-000000000004"
+        val target = stores("target")
+        audio(target, shared, "fLaC-shared")
+        record(target, 1, JournalKinds.ANSWER, answer("first", "LS-001", shared))
+        record(target, 2, JournalKinds.ANSWER, answer("second", "LS-002", shared))
+        target.journal.close()
+        val db = android.database.sqlite.SQLiteDatabase.openDatabase(
+            File(dir, "target/journal.db").path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE)
+        db.execSQL("UPDATE journal_records SET body = X'0001020304' WHERE id = 2")
+        db.close()
+
+        val reopened = stores("target")
+        assertEquals(listOf(1L), reopened.journal.all().map { it.id })
+        assertTrue(reopened.journal.delete(1))
+        assertArrayEquals("fLaC-shared".toByteArray(), reopened.journal.readRecording(shared))
+        reopened.close()
+    }
 }
