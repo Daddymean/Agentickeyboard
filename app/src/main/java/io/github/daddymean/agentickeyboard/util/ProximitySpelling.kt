@@ -33,8 +33,12 @@ data class TapOffset(
 
 internal class ProximitySpelling(private val ranked: List<String>, private val ranks: WordRanks) {
 
-    fun corrections(token: String, taps: List<TapOffset?>?, limit: Int): List<String> =
-        scored(token, taps, limit).map { it.word }
+    fun corrections(token: String, taps: List<TapOffset?>?, limit: Int): List<String> {
+        val scored = scored(token, taps, limit)
+        val words = ArrayList<String>(scored.size)
+        for (i in scored.indices) words.add(scored[i].word)
+        return words
+    }
 
     /** A candidate with its edit [cost] and ranking [score] (lower is better). */
     data class Scored(val word: String, val cost: Double, val score: Double)
@@ -55,7 +59,7 @@ internal class ProximitySpelling(private val ranked: List<String>, private val r
     fun scored(token: String, taps: List<TapOffset?>?, limit: Int): List<Scored> {
         val n = token.length
         if (n == 0) return emptyList()
-        val search = Search(token, taps?.takeIf { it.size == n }, maxCost(n))
+        val search = Search(token, taps?.takeIf { it.size == n }, maxCost(n), limit)
         val first = token[0]
         val firstKey = keyIndex(first) * KEYS
         var node = trie.firstChild[0]
@@ -74,36 +78,156 @@ internal class ProximitySpelling(private val ranked: List<String>, private val r
         // widening every trie branch on each keystroke. Short fragments keep
         // their existing behaviour; all normal auto-fix confidence guards apply.
         if (n >= 5) {
-            fun addInitialEdit(word: String, cost: Double) {
-                val rank = ranks[word] ?: return
-                if (search.found.any { it.scored.word == word }) return
-                search.found.add(Found(rank, Scored(word, cost, cost * COST_WEIGHT + log10(rank + 10.0))))
-            }
             for (letter in 'a'..'z') {
-                addInitialEdit(letter + token, if (letter in "aeiou") DROPPED_VOWEL else 1.0)
+                search.addInitialEdit(trie.child(0, letter), 0, if (letter in "aeiou") DROPPED_VOWEL else 1.0)
             }
-            addInitialEdit(token.drop(1), 1.0)
+            search.addInitialEdit(0, 1, 1.0)
         }
+        if (limit < 0) throw IllegalArgumentException("Requested element count $limit is less than zero.")
+        if (limit <= 0) return emptyList()
         // Ties keep dictionary order, as a stable sort of the word-by-word scan did.
-        search.found.sortWith(compareBy<Found> { it.scored.score }.thenBy { it.index })
-        return search.found.take(limit).map { it.scored }
+        val count = minOf(limit, search.topSize)
+        val result = ArrayList<Scored>(count)
+        for (k in 0 until count) {
+            result.add(Scored(ranked[search.topWord[k]], search.topCost[k], search.topScore[k]))
+        }
+        return result
     }
 
-    private class Found(val index: Int, val scored: Scored)
+    /** Rank of the word at [index] in the ranked list, or -1 when it is not ranked. */
+    private fun rankOfIndex(index: Int): Int = ranks[ranked[index]]
+
+    /**
+     * LAB-022: the working memory of one lookup, kept per thread and reused by the
+     * next lookup on that thread instead of being allocated again: the typed-key
+     * and deletion-cost arrays, the matrix rows, the branch letters, and the best
+     * candidates. Nothing survives from one lookup to the next except the arrays.
+     */
+    private class Scratch {
+        var typedKeys = IntArray(0)
+        var deletion = DoubleArray(0)
+        var rows = DoubleArray(0)
+        var branch = CharArray(0)
+        var topWord = IntArray(4)
+        var topTie = IntArray(4)
+        var topCost = DoubleArray(4)
+        var topScore = DoubleArray(4)
+        var seen = IntArray(16)
+    }
+
+    private val scratches = ThreadLocal.withInitial { Scratch() }
 
     /** One lookup: the typed token and the matrix rows for the branch being walked. */
-    private inner class Search(val token: String, val taps: List<TapOffset?>?, val maxCost: Double) {
+    private inner class Search(val token: String, val taps: List<TapOffset?>?, val maxCost: Double, val limit: Int) {
         private val n = token.length
-        private val typedKeys = IntArray(n) { keyIndex(token[it]) * KEYS }
-        private val deletion = DoubleArray(n) { deletionCost(token, it) }
+        private val scratch = scratches.get()!!
+        private val typedKeys: IntArray
+        private val deletion: DoubleArray
         private val width = n + 1
         // Row r holds the cost of turning each prefix of the token into the first
         // r letters of the branch. Candidates are at most two letters longer.
-        private val rows = DoubleArray((n + 3) * width).also {
-            for (i in 1..n) it[i] = it[i - 1] + deletion[i - 1]
+        private val rows: DoubleArray
+        private val branch: CharArray
+        // Every word accepted so far, by its position in the ranked list, so an
+        // initial edit can tell whether the trie walk already found it.
+        private var seen: IntArray
+        private var seenSize = 0
+        // The best [limit] candidates, sorted by score and then tie key. When the
+        // caller wants every candidate (limit above what was found) this holds all.
+        var topWord: IntArray
+        private var topTie: IntArray
+        var topCost: DoubleArray
+        var topScore: DoubleArray
+        var topSize = 0
+
+        init {
+            val sc = scratch
+            if (sc.typedKeys.size < n) {
+                sc.typedKeys = IntArray(n)
+                sc.deletion = DoubleArray(n)
+            }
+            if (sc.rows.size < (n + 3) * width) sc.rows = DoubleArray((n + 3) * width)
+            if (sc.branch.size < n + 3) sc.branch = CharArray(n + 3)
+            typedKeys = sc.typedKeys
+            deletion = sc.deletion
+            rows = sc.rows
+            branch = sc.branch
+            seen = sc.seen
+            for (i in 0 until n) {
+                typedKeys[i] = keyIndex(token[i]) * KEYS
+                deletion[i] = deletionCost(token, i)
+            }
+            for (i in 1..n) rows[i] = rows[i - 1] + deletion[i - 1]
+            topWord = sc.topWord
+            topTie = sc.topTie
+            topCost = sc.topCost
+            topScore = sc.topScore
         }
-        private val branch = CharArray(n + 3)
-        val found = ArrayList<Found>()
+
+        /**
+         * Records candidate [word] (its position in the ranked list) with [tie] as
+         * its tie-break key, and keeps it if it belongs among the best [limit].
+         */
+        private fun offer(word: Int, tie: Int, cost: Double, score: Double) {
+            if (seenSize == seen.size) {
+                seen = seen.copyOf(seen.size * 2)
+                scratch.seen = seen
+            }
+            seen[seenSize++] = word
+            // Grow the kept-candidate arrays only as far as needed, never past [limit].
+            if (topWord.size < limit && topSize == topWord.size) {
+                val size = minOf(limit, maxOf(4, topWord.size * 2))
+                topWord = topWord.copyOf(size); topTie = topTie.copyOf(size)
+                topCost = topCost.copyOf(size); topScore = topScore.copyOf(size)
+                scratch.topWord = topWord; scratch.topTie = topTie
+                scratch.topCost = topCost; scratch.topScore = topScore
+            }
+            if (topSize >= limit) {
+                if (limit <= 0) return
+                val last = topSize - 1
+                // Not better than the worst kept candidate: skip it.
+                val c = java.lang.Double.compare(score, topScore[last])
+                if (c > 0 || (c == 0 && tie >= topTie[last])) return
+            }
+            // Position among the kept candidates; equal scores keep the lower tie key first.
+            var at = minOf(topSize, limit - 1)
+            while (at > 0) {
+                val c = java.lang.Double.compare(topScore[at - 1], score)
+                if (c > 0 || (c == 0 && topTie[at - 1] > tie)) at-- else break
+            }
+            val end = minOf(topSize, limit - 1)
+            for (k in end downTo at + 1) {
+                topWord[k] = topWord[k - 1]
+                topTie[k] = topTie[k - 1]
+                topCost[k] = topCost[k - 1]
+                topScore[k] = topScore[k - 1]
+            }
+            topWord[at] = word
+            topTie[at] = tie
+            topCost[at] = cost
+            topScore[at] = score
+            if (topSize < limit) topSize++
+        }
+
+        /**
+         * The word reached by following the typed token from its [from]-th letter
+         * down from trie node [start]: letter + token for a leading insertion, or
+         * token.drop(1). Same candidate as the old string lookup found.
+         */
+        fun addInitialEdit(start: Int, from: Int, cost: Double) {
+            if (start == NONE) return
+            var node = start
+            for (i in from until n) {
+                node = trie.child(node, token[i])
+                if (node == NONE) return
+            }
+            val word = trie.word[node]
+            if (word == NONE) return
+            val rank = rankOfIndex(word)
+            if (rank < 0) return
+            for (k in 0 until seenSize) if (seen[k] == word) return
+            offer(word, rank, cost, cost * COST_WEIGHT + log10(rank + 10.0))
+        }
 
         fun visit(node: Int, depth: Int, swappedStart: Boolean) {
             val letter = trie.letter[node]
@@ -151,9 +275,10 @@ internal class ProximitySpelling(private val ranked: List<String>, private val r
                 val cost = rows[row + n]
                 if (cost <= maxCost) {
                     val text = ranked[word]
-                    val score = cost * COST_WEIGHT + log10((ranks[text] ?: ranked.size) + 10.0) -
+                    val rank = ranks[text]
+                    val score = cost * COST_WEIGHT + log10((if (rank >= 0) rank else ranked.size) + 10.0) -
                         PREFIX_BONUS * minOf(sharedPrefix(token, text), 4)
-                    found.add(Found(word, Scored(text, cost, score)))
+                    offer(word, word, cost, score)
                 }
             }
             if (depth == n + 2) return
@@ -207,6 +332,13 @@ internal class ProximitySpelling(private val ranked: List<String>, private val r
             firstChild = children.copyOf(size)
             nextSibling = siblings.copyOf(size)
             word = ends.copyOf(size)
+        }
+
+        /** The child of [node] reached by [c], or [NONE]. */
+        fun child(node: Int, c: Char): Int {
+            var child = firstChild[node]
+            while (child != NONE && letter[child] != c) child = nextSibling[child]
+            return child
         }
     }
 
@@ -333,9 +465,13 @@ object TapTrail {
     }
 }
 
-/** LAB-017: word → frequency rank (lower is more frequent), or null for a word the dictionary lacks. */
+/**
+ * LAB-017: word → frequency rank (lower is more frequent), or -1 for a word the
+ * dictionary lacks. LAB-022: an Int instead of Int?, so a lookup on the
+ * per-keystroke path does not box the rank.
+ */
 internal fun interface WordRanks {
-    operator fun get(word: String): Int?
+    operator fun get(word: String): Int
 }
 
-internal operator fun WordRanks.contains(word: String): Boolean = get(word) != null
+internal operator fun WordRanks.contains(word: String): Boolean = get(word) >= 0

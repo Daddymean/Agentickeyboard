@@ -1,0 +1,86 @@
+== before run 1
+    LAB-022 predictiveSuggestions proximity=on, no taps: 1502 B/call over 20540 calls; p50 3.7 us, p95 301.4 us, p99 459.9 us
+    LAB-022 predictiveSuggestions proximity=on, with taps: 1495 B/call over 20540 calls; p50 3.6 us, p95 380.2 us, p99 592.9 us
+    LAB-022 predictiveSuggestions proximity=off: 1564 B/call over 20540 calls; p50 4.4 us, p95 11.9 us, p99 25.2 us
+    LAB-022 scoredCandidates(limit 3), typo prefixes, no taps: 2612 B/call over 10420 calls; p50 52.4 us, p95 379.7 us, p99 486.7 us
+    LAB-022 autoFixCandidate, typo prefixes: 1557 B/call over 10420 calls; p50 46.4 us, p95 381.0 us, p99 505.3 us
+    LAB-022 scoredCandidates(limit 3), unknown typo prefixes: 2415 B/call over 8455 calls; p50 66.0 us, p95 390.4 us, p99 488.3 us
+    LAB-022 predictive on: prefixes where proximity changed the strip: 3381 B/call over 4350 calls; p50 158.8 us, p95 436.1 us, p99 526.1 us
+    LAB-022 predictive on: other prefixes: 957 B/call over 16190 calls; p50 2.2 us, p95 26.1 us, p99 199.7 us
+    LAB-022 token.lowercase(): 0 B/call over 20540 calls; p50 0.0 us, p95 0.1 us, p99 0.1 us
+    LAB-022 personal.filter startsWith: 70 B/call over 20540 calls; p50 2.5 us, p95 4.6 us, p99 20.2 us
+    LAB-021 keystroke path (558 keystrokes, ViewModel only, Robolectric box JVM): allocated 5.62 KiB/keystroke all threads, CPU all threads 0.327 ms/keystroke, wall 3.30 ms/keystroke incl. 3 ms wait
+    PREDICT proximity=on  over 4048 keystrokes: p50 0.002 ms, p95 0.289 ms, p99 0.442 ms, max 0.800 ms
+    PREDICT proximity=off over 4048 keystrokes: p50 0.002 ms, p95 0.011 ms, p99 0.023 ms, max 7.173 ms
+== after run 1
+    LAB-021 keystroke path (558 keystrokes, ViewModel only, Robolectric box JVM): allocated 4.47 KiB/keystroke all threads, CPU all threads 0.254 ms/keystroke, wall 3.24 ms/keystroke incl. 3 ms wait
+    LAB-022 predictiveSuggestions proximity=on, no taps: 285 B/call over 20540 calls; p50 3.0 us, p95 282.4 us, p99 428.1 us
+    LAB-022 predictiveSuggestions proximity=on, with taps: 284 B/call over 20540 calls; p50 3.0 us, p95 387.9 us, p99 616.3 us
+    LAB-022 predictiveSuggestions proximity=off: 842 B/call over 20540 calls; p50 3.5 us, p95 12.6 us, p99 26.0 us
+    LAB-022 scoredCandidates(limit 3), typo prefixes, no taps: 230 B/call over 10420 calls; p50 49.1 us, p95 371.7 us, p99 485.4 us
+    LAB-022 autoFixCandidate, typo prefixes: 151 B/call over 10420 calls; p50 42.0 us, p95 368.1 us, p99 478.1 us
+    LAB-022 scoredCandidates(limit 3), unknown typo prefixes: 226 B/call over 8455 calls; p50 64.1 us, p95 389.5 us, p99 491.9 us
+    LAB-022 predictive on: prefixes where proximity changed the strip: 512 B/call over 4350 calls; p50 156.3 us, p95 429.7 us, p99 510.9 us
+    LAB-022 predictive on: other prefixes: 224 B/call over 16190 calls; p50 1.9 us, p95 25.6 us, p99 199.8 us
+    LAB-022 token.lowercase(): 0 B/call over 20540 calls; p50 0.0 us, p95 0.1 us, p99 0.1 us
+    LAB-022 personal.filter startsWith: 70 B/call over 20540 calls; p50 2.6 us, p95 3.0 us, p99 4.3 us
+    PREDICT proximity=on  over 4048 keystrokes: p50 0.001 ms, p95 0.282 ms, p99 0.442 ms, max 0.609 ms
+    PREDICT proximity=off over 4048 keystrokes: p50 0.001 ms, p95 0.007 ms, p99 0.014 ms, max 0.031 ms
+== before run 2
+    LAB-022 predictiveSuggestions proximity=on, no taps: 1514 B/call over 20540 calls; p50 3.8 us, p95 293.5 us, p99 436.8 us
+    LAB-022 predictiveSuggestions proximity=on, with taps: 1495 B/call over 20540 calls; p50 3.8 us, p95 405.5 us, p99 648.0 us
+    LAB-022 predictiveSuggestions proximity=off: 1560 B/call over 20540 calls; p50 4.6 us, p95 12.5 us, p99 25.9 us
+    LAB-022 scoredCandidates(limit 3), typo prefixes, no taps: 2612 B/call over 10420 calls; p50 53.4 us, p95 385.8 us, p99 500.9 us
+    LAB-022 autoFixCandidate, typo prefixes: 1557 B/call over 10420 calls; p50 46.5 us, p95 392.5 us, p99 522.3 us
+    LAB-022 scoredCandidates(limit 3), unknown typo prefixes: 2415 B/call over 8455 calls; p50 65.9 us, p95 395.5 us, p99 490.1 us
+    LAB-022 predictive on: prefixes where proximity changed the strip: 3381 B/call over 4350 calls; p50 160.8 us, p95 430.7 us, p99 512.3 us
+    LAB-022 predictive on: other prefixes: 957 B/call over 16190 calls; p50 2.2 us, p95 28.0 us, p99 215.5 us
+    LAB-022 token.lowercase(): 0 B/call over 20540 calls; p50 0.0 us, p95 0.1 us, p99 0.1 us
+    LAB-022 personal.filter startsWith: 70 B/call over 20540 calls; p50 2.5 us, p95 4.1 us, p99 20.3 us
+    LAB-021 keystroke path (558 keystrokes, ViewModel only, Robolectric box JVM): allocated 5.66 KiB/keystroke all threads, CPU all threads 0.296 ms/keystroke, wall 3.25 ms/keystroke incl. 3 ms wait
+    PREDICT proximity=on  over 4048 keystrokes: p50 0.002 ms, p95 0.277 ms, p99 0.437 ms, max 0.568 ms
+    PREDICT proximity=off over 4048 keystrokes: p50 0.002 ms, p95 0.011 ms, p99 0.022 ms, max 4.198 ms
+== after run 2
+    LAB-021 keystroke path (558 keystrokes, ViewModel only, Robolectric box JVM): allocated 4.41 KiB/keystroke all threads, CPU all threads 0.288 ms/keystroke, wall 3.26 ms/keystroke incl. 3 ms wait
+    LAB-022 predictiveSuggestions proximity=on, no taps: 285 B/call over 20540 calls; p50 2.9 us, p95 284.3 us, p99 432.2 us
+    LAB-022 predictiveSuggestions proximity=on, with taps: 284 B/call over 20540 calls; p50 3.3 us, p95 407.3 us, p99 638.4 us
+    LAB-022 predictiveSuggestions proximity=off: 844 B/call over 20540 calls; p50 3.3 us, p95 10.2 us, p99 23.3 us
+    LAB-022 scoredCandidates(limit 3), typo prefixes, no taps: 230 B/call over 10420 calls; p50 48.3 us, p95 371.1 us, p99 477.8 us
+    LAB-022 autoFixCandidate, typo prefixes: 151 B/call over 10420 calls; p50 43.2 us, p95 376.7 us, p99 507.6 us
+    LAB-022 scoredCandidates(limit 3), unknown typo prefixes: 226 B/call over 8455 calls; p50 67.8 us, p95 399.8 us, p99 518.2 us
+    LAB-022 predictive on: prefixes where proximity changed the strip: 512 B/call over 4350 calls; p50 160.1 us, p95 444.9 us, p99 532.4 us
+    LAB-022 predictive on: other prefixes: 224 B/call over 16190 calls; p50 2.5 us, p95 37.1 us, p99 274.0 us
+    LAB-022 token.lowercase(): 0 B/call over 20540 calls; p50 0.0 us, p95 0.1 us, p99 0.1 us
+    LAB-022 personal.filter startsWith: 70 B/call over 20540 calls; p50 2.7 us, p95 3.0 us, p99 3.2 us
+    PREDICT proximity=on  over 4048 keystrokes: p50 0.001 ms, p95 0.286 ms, p99 0.454 ms, max 0.708 ms
+    PREDICT proximity=off over 4048 keystrokes: p50 0.001 ms, p95 0.007 ms, p99 0.014 ms, max 0.028 ms
+== before run 3
+    LAB-022 predictiveSuggestions proximity=on, no taps: 1549 B/call over 20540 calls; p50 5.0 us, p95 301.2 us, p99 452.9 us
+    LAB-022 predictiveSuggestions proximity=on, with taps: 1495 B/call over 20540 calls; p50 3.6 us, p95 378.1 us, p99 596.0 us
+    LAB-022 predictiveSuggestions proximity=off: 1559 B/call over 20540 calls; p50 4.4 us, p95 12.1 us, p99 25.8 us
+    LAB-022 scoredCandidates(limit 3), typo prefixes, no taps: 2612 B/call over 10420 calls; p50 53.1 us, p95 383.5 us, p99 489.8 us
+    LAB-022 autoFixCandidate, typo prefixes: 1557 B/call over 10420 calls; p50 45.2 us, p95 374.7 us, p99 482.6 us
+    LAB-022 scoredCandidates(limit 3), unknown typo prefixes: 2415 B/call over 8455 calls; p50 65.4 us, p95 394.1 us, p99 494.5 us
+    LAB-022 predictive on: prefixes where proximity changed the strip: 3381 B/call over 4350 calls; p50 160.6 us, p95 438.1 us, p99 521.1 us
+    LAB-022 predictive on: other prefixes: 957 B/call over 16190 calls; p50 2.2 us, p95 27.6 us, p99 204.7 us
+    LAB-022 token.lowercase(): 0 B/call over 20540 calls; p50 0.0 us, p95 0.1 us, p99 0.1 us
+    LAB-022 personal.filter startsWith: 70 B/call over 20540 calls; p50 2.7 us, p95 3.1 us, p99 4.4 us
+    LAB-021 keystroke path (558 keystrokes, ViewModel only, Robolectric box JVM): allocated 5.67 KiB/keystroke all threads, CPU all threads 0.313 ms/keystroke, wall 3.28 ms/keystroke incl. 3 ms wait
+    PREDICT proximity=on  over 4048 keystrokes: p50 0.002 ms, p95 0.282 ms, p99 0.444 ms, max 0.567 ms
+    PREDICT proximity=off over 4048 keystrokes: p50 0.002 ms, p95 0.013 ms, p99 0.027 ms, max 5.177 ms
+== after run 3
+    LAB-021 keystroke path (558 keystrokes, ViewModel only, Robolectric box JVM): allocated 4.48 KiB/keystroke all threads, CPU all threads 0.293 ms/keystroke, wall 3.26 ms/keystroke incl. 3 ms wait
+    LAB-022 predictiveSuggestions proximity=on, no taps: 285 B/call over 20540 calls; p50 3.0 us, p95 283.8 us, p99 427.1 us
+    LAB-022 predictiveSuggestions proximity=on, with taps: 284 B/call over 20540 calls; p50 3.0 us, p95 372.6 us, p99 587.5 us
+    LAB-022 predictiveSuggestions proximity=off: 845 B/call over 20540 calls; p50 3.2 us, p95 12.8 us, p99 26.3 us
+    LAB-022 scoredCandidates(limit 3), typo prefixes, no taps: 230 B/call over 10420 calls; p50 49.8 us, p95 374.3 us, p99 487.1 us
+    LAB-022 autoFixCandidate, typo prefixes: 151 B/call over 10420 calls; p50 45.0 us, p95 380.1 us, p99 497.5 us
+    LAB-022 scoredCandidates(limit 3), unknown typo prefixes: 226 B/call over 8455 calls; p50 65.1 us, p95 389.9 us, p99 495.6 us
+    LAB-022 predictive on: prefixes where proximity changed the strip: 512 B/call over 4350 calls; p50 160.8 us, p95 442.5 us, p99 526.0 us
+    LAB-022 predictive on: other prefixes: 224 B/call over 16190 calls; p50 2.2 us, p95 27.7 us, p99 204.3 us
+    LAB-022 token.lowercase(): 0 B/call over 20540 calls; p50 0.0 us, p95 0.1 us, p99 0.1 us
+    LAB-022 personal.filter startsWith: 70 B/call over 20540 calls; p50 2.3 us, p95 3.2 us, p99 5.8 us
+    PREDICT proximity=on  over 4048 keystrokes: p50 0.001 ms, p95 0.282 ms, p99 0.443 ms, max 0.623 ms
+    PREDICT proximity=off over 4048 keystrokes: p50 0.001 ms, p95 0.008 ms, p99 0.016 ms, max 2.089 ms
+== equivalence: LAB-022EQ predictiveSuggestions: 317364 comparisons identical; 302937 returned suggestions; 15953 prefixes where proximity changed the old strip
+== equivalence: LAB-022EQ ProximitySpelling.scored: 282805 comparisons identical; 265781 returned candidates; 3000 auto-fix and suggestions calls identical
