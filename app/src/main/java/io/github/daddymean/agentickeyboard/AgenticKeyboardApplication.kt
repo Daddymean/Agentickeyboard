@@ -85,6 +85,9 @@ class AgenticKeyboardApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Twin backup/restore: put back an interrupted restore or merge, and remove a decrypted
+        // preview spool left by a process death, before any twin store is read or written.
+        io.github.daddymean.agentickeyboard.twin.TwinLearning.installRecovery(this)
         val appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
         val osVersion = "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})"
         CrashHandler.install(this, appVersion, osVersion)

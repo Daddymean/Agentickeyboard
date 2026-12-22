@@ -23,11 +23,14 @@ import io.github.daddymean.agentickeyboard.twin.export.PassphraseArchive
 import io.github.daddymean.agentickeyboard.twin.export.TwinBackup
 import io.github.daddymean.agentickeyboard.twin.export.TwinBackup.MergePlan
 import io.github.daddymean.agentickeyboard.twin.export.TwinBackupError
+import io.github.daddymean.agentickeyboard.twin.export.TwinStartupRecovery
 import io.github.daddymean.agentickeyboard.util.SafeLog
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -225,7 +228,13 @@ class TwinBackupActivity : Activity() {
 
     private fun runRestore(uri: Uri, passphrase: CharArray, nonce: String) {
         setBusy(true, "Verifying backup… nothing is changed until it checks out.")
-        scope.launch {
+        // The preview this job produced, until the activity takes ownership of it. If the job is
+        // cancelled first (the activity is destroyed while the worker is still decrypting), the
+        // synchronous worker still finishes and writes the decrypted spool, but its result is never
+        // delivered. The completion handler then discards that plan on the twin worker, which runs
+        // after the preview, so no plaintext stays in twin/restore-spool.
+        val produced = java.util.concurrent.atomic.AtomicReference<MergePlan?>(null)
+        val job = scope.launch {
             val result = runCatching {
                 TwinLearning.onWorker {
                     TwinApprovals.shared.require(TwinAction.RESTORE_BACKUP, nonce)
@@ -234,7 +243,7 @@ class TwinBackupActivity : Activity() {
                         if (engine.isEmpty()) {
                             engine.restore(input, passphrase, spoolDir()) to null
                         } else {
-                            null to engine.previewMerge(input, passphrase, spoolDir())
+                            null to engine.previewMerge(input, passphrase, spoolDir()).also { produced.set(it) }
                         }
                     }
                 }
@@ -247,16 +256,29 @@ class TwinBackupActivity : Activity() {
                     status.text = "Restored: ${s.messages} messages, ${s.journalRecords} journal records, " +
                         "${s.recordings} recordings, ${s.memories} approved memories, ${s.capsules} time capsules."
                 } else if (merge != null) {
+                    if (!isActive || isDestroyed) {
+                        merge.discard()
+                        produced.set(null)
+                        return@onSuccess
+                    }
                     plan?.discard()
                     plan = merge
+                    produced.set(null)
                     mergeButton.visibility = View.VISIBLE
                     cancelMergeButton.visibility = View.VISIBLE
                     status.text = merge.summary.describe()
                 }
             }.onFailure {
+                if (it is CancellationException) return@onFailure
                 SafeLog.w(TAG, "Twin restore failed", it)
                 status.text = (it as? TwinBackupError)?.message
                     ?: "Restore failed. Nothing was changed."
+            }
+        }
+        job.invokeOnCompletion { cause ->
+            if (cause != null) {
+                val orphan = produced.getAndSet(null) ?: return@invokeOnCompletion
+                TwinLearning.discardLater(orphan)
             }
         }
     }
@@ -296,7 +318,7 @@ class TwinBackupActivity : Activity() {
         if (message != null && ::status.isInitialized) status.text = message
     }
 
-    private fun spoolDir() = File(noBackupFilesDir, "twin/restore-spool")
+    private fun spoolDir() = TwinStartupRecovery.spoolDir(this)
 
     private fun setBusy(busy: Boolean, message: String? = null) {
         backupButton.isEnabled = !busy

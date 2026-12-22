@@ -57,7 +57,12 @@ class TwinCapsuleActivity : Activity() {
     }
 
     override fun onStop() {
-        if (recorder.isRecording) runCatching { val (id, _) = recorder.stop(); TwinVault.journal(this).deleteAudio(id) }
+        if (recorder.isRecording) runCatching {
+            val (id, _) = recorder.stop()
+            // Direct journal write, off the twin worker: recover an interrupted restore/merge first.
+            io.github.daddymean.agentickeyboard.twin.export.TwinStartupRecovery.recoverAtStartup(this)
+            TwinVault.journal(this).deleteAudio(id)
+        }
         super.onStop()
     }
 
