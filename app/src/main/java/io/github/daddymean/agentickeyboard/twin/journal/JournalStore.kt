@@ -95,14 +95,45 @@ class JournalStore(
     fun count(): Int = if (!file.exists()) 0 else
         db().rawQuery("SELECT COUNT(*) FROM $TABLE", null).use { it.moveToFirst(); it.getInt(0) }
 
-    /** Deletes one record and any recordings it references. */
+    /**
+     * Deletes one record and the recordings it references, except a recording that another
+     * saved record still references. A merge can leave two different records pointing at one
+     * identical recording, and deleting either must not destroy the other's audio.
+     */
     @Synchronized
     fun delete(id: Long): Boolean {
         if (!file.exists()) return false
         val record = db().rawQuery("SELECT $COL_ID, $COL_AT, $COL_IV, $COL_BODY FROM $TABLE WHERE $COL_ID = ?", arrayOf(id.toString()))
             .use { c -> if (c.moveToFirst()) decode(c.getLong(0), c.getLong(1), c.getBlob(2), c.getBlob(3)) else null }
-        record?.let { audioIds(it.body).forEach(::deleteAudio) }
-        return db().delete(TABLE, "$COL_ID = ?", arrayOf(id.toString())) > 0
+        val removed = db().delete(TABLE, "$COL_ID = ?", arrayOf(id.toString())) > 0
+        if (record != null) {
+            val referenced = audioIds(record.body).distinct()
+            if (referenced.isNotEmpty()) {
+                // all() skips rows that fail to decrypt. Such a row may reference the shared
+                // recording, so if any remaining row is unreadable, keep the audio (fail closed).
+                val scan = scanRecords()
+                if (scan.unreadable == 0) {
+                    val stillUsed = scan.records.flatMap { audioIds(it.body) }.toSet()
+                    referenced.filter { it !in stillUsed }.forEach(::deleteAudio)
+                }
+            }
+        }
+        return removed
+    }
+
+    private class RecordScan(val records: List<JournalRecord>, val unreadable: Int)
+
+    /** Every row, plus how many rows could not be decrypted or parsed. */
+    private fun scanRecords(): RecordScan {
+        val out = ArrayList<JournalRecord>()
+        var unreadable = 0
+        db().rawQuery("SELECT $COL_ID, $COL_AT, $COL_IV, $COL_BODY FROM $TABLE ORDER BY $COL_AT, $COL_ID", null).use { c ->
+            while (c.moveToNext()) {
+                val decoded = decode(c.getLong(0), c.getLong(1), c.getBlob(2), c.getBlob(3))
+                if (decoded == null) unreadable++ else out += decoded
+            }
+        }
+        return RecordScan(out, unreadable)
     }
 
     /** A new recording: returns its id and an encrypting stream to write FLAC into. */

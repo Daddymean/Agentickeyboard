@@ -43,6 +43,8 @@ class JournalRecorder(private val context: Context, private val store: JournalSt
         check(!running) { "already recording" }
         check(hasPermission()) { "microphone permission not granted" }
         // A take whose thread failed on its own is not stopped by the screen; clear it up.
+        // Recovery gate: these journal writes do not go through the twin worker.
+        recoverInterrupted()
         thread?.join()
         thread = null
         fileId?.let { if (error != null) store.deleteAudio(it) }
@@ -100,7 +102,11 @@ class JournalRecorder(private val context: Context, private val store: JournalSt
         thread = null
         val id = fileId ?: error("not recording")
         fileId = null
-        error?.let { store.deleteAudio(id); throw IllegalStateException("Recording failed", it) }
+        error?.let { failure ->
+            recoverInterrupted()
+            store.deleteAudio(id)
+            throw IllegalStateException("Recording failed", failure)
+        }
         return id to (System.currentTimeMillis() - startedAt)
     }
 
@@ -126,6 +132,11 @@ class JournalRecorder(private val context: Context, private val store: JournalSt
             record.release()
         }
         error("No 48 kHz microphone input is available")
+    }
+
+    /** Puts back an interrupted restore/merge before touching journal audio, if one is pending. */
+    private fun recoverInterrupted() {
+        io.github.daddymean.agentickeyboard.twin.export.TwinStartupRecovery.recoverAtStartup(context)
     }
 
     companion object {

@@ -29,7 +29,7 @@ class LocalSpelling(
     }
     private val ranks = WordRanks { word ->
         val at = alphabetical.binarySearch(word)
-        if (at >= 0) alphabeticalRanks[at] else null
+        if (at >= 0) alphabeticalRanks[at] else -1
     }
     private val knownOnly: Set<String> = knownOnly.map { it.lowercase() }.filterNot { it in ranks }.toSet()
     // The one-edit index (used where keyboard-aware correction is off) covers the
@@ -54,7 +54,7 @@ class LocalSpelling(
         if (token.length !in 2..24 || token.any { it !in 'a'..'z' }) return emptyList()
         val prefixes = prefixCompletions(token, limit)
         // As in predictiveSuggestions, only a frequency-list completion stops the correction.
-        val corePrefix = prefixes.any { (ranks[it] ?: Int.MAX_VALUE) < coreSize }
+        val corePrefix = prefixes.any { (ranks[it].let { r -> if (r >= 0) r else Int.MAX_VALUE }) < coreSize }
         if (token in ranks || token in knownOnly || corePrefix) return prefixes.map { preserveCase(word, it) }
         val candidates = linkedSetOf<String>()
         if (token !in ranks) {
@@ -69,7 +69,7 @@ class LocalSpelling(
                 }
             }
         }
-        return (candidates.filter { oneEditAway(token, it) }.sortedBy { ranks[it] ?: Int.MAX_VALUE } + prefixes)
+        return (candidates.filter { oneEditAway(token, it) }.sortedBy { ranks[it].let { r -> if (r >= 0) r else Int.MAX_VALUE } } + prefixes)
             .distinct().take(limit).map { preserveCase(word, it) }
     }
     private val proximity = ProximitySpelling(ranked, ranks)
@@ -91,30 +91,95 @@ class LocalSpelling(
         taps: List<TapOffset>? = null
     ): List<String> {
         val token = word.lowercase()
-        val completions = personal.filter { it.startsWith(token, ignoreCase = true) && !it.equals(token, ignoreCase = true) }
+        // LAB-022: the same candidates in the same order as the list pipeline this
+        // replaces, gathered into one list instead of a new list per step
+        // (filter, plus, listOfNotNull, distinctBy and its set, map, take).
+        var hasPersonalCompletion = false
+        for (i in personal.indices) {
+            val it = personal[i]
+            if (it.startsWith(token, ignoreCase = true) && !it.equals(token, ignoreCase = true)) {
+                hasPersonalCompletion = true
+                break
+            }
+        }
         val dictionaryPrefixes = prefixCompletions(token, limit)
         // A completion from the extra words ("thw" → "thwart") does not stop the
         // correction ("the"); it is still offered after it.
-        val corePrefixes = dictionaryPrefixes.filter { (ranks[it] ?: Int.MAX_VALUE) < coreSize }
-        val needsCorrection = completions.isEmpty() && corePrefixes.isEmpty() && token !in ranks && token !in knownOnly
-        val edit = when {
+        var hasCorePrefix = false
+        for (i in dictionaryPrefixes.indices) {
+            val r = ranks[dictionaryPrefixes[i]]
+            if ((if (r >= 0) r else Int.MAX_VALUE) < coreSize) {
+                hasCorePrefix = true
+                break
+            }
+        }
+        val needsCorrection = !hasPersonalCompletion && !hasCorePrefix && token !in ranks && token !in knownOnly
+        val edit: List<String> = when {
             !needsCorrection -> emptyList()
             !proximity -> suggestions(word, 1)
-            token.length !in 2..24 || token.any { it !in 'a'..'z' } -> emptyList()
-            token in COMMON_SLANG || personal.any { it.equals(token, ignoreCase = true) } -> emptyList()
+            token.length !in 2..24 || !allAsciiLetters(token) -> emptyList()
+            token in COMMON_SLANG || personalContains(personal, token) -> emptyList()
             else -> this.proximity.corrections(token, taps, limit)
         }
-        val candidates = (completions + listOfNotNull(learned) + edit + dictionaryPrefixes)
-            .distinctBy { it.lowercase() }.map { preserveCase(word, it) }
+        val candidates = ArrayList<String>(8 + edit.size + dictionaryPrefixes.size)
+        if (hasPersonalCompletion) {
+            for (i in personal.indices) {
+                val it = personal[i]
+                if (it.startsWith(token, ignoreCase = true) && !it.equals(token, ignoreCase = true)) addDistinct(candidates, it)
+            }
+        }
+        if (learned != null) addDistinct(candidates, learned)
+        for (i in edit.indices) addDistinct(candidates, edit[i])
+        for (i in dictionaryPrefixes.indices) addDistinct(candidates, dictionaryPrefixes[i])
+        for (i in candidates.indices) candidates[i] = preserveCase(word, candidates[i])
         // KEYBOARD-010: the contraction ("dont" → "don't", "i" → "I") leads the strip.
         // Ambiguous forms that are usually real words ("its", "were") come second.
-        val contraction = Contractions.suggestion(word) ?: return candidates.take(limit)
-        val others = candidates.filterNot { it.equals(contraction.first, ignoreCase = true) }
-        if (contraction.second) return (listOf(contraction.first) + others).take(limit)
+        val contraction = Contractions.suggestion(word) ?: return firstOf(candidates, limit)
+        val others = ArrayList<String>(candidates.size)
+        for (i in candidates.indices) {
+            if (!candidates[i].equals(contraction.first, ignoreCase = true)) others.add(candidates[i])
+        }
+        if (contraction.second) {
+            val out = ArrayList<String>(others.size + 1)
+            out.add(contraction.first)
+            out.addAll(others)
+            return firstOf(out, limit)
+        }
         // With nothing else to show first, the word as typed leads, so tapping the
         // first chip never turns "were" into "we're".
-        val lead = others.take(1).ifEmpty { listOf(word) }
-        return (lead + contraction.first + others.drop(1)).take(limit)
+        val out = ArrayList<String>(others.size + 2)
+        out.add(if (others.isEmpty()) word else others[0])
+        out.add(contraction.first)
+        for (i in 1 until others.size) out.add(others[i])
+        return firstOf(out, limit)
+    }
+
+    private fun allAsciiLetters(token: String): Boolean {
+        for (i in token.indices) if (token[i] !in 'a'..'z') return false
+        return true
+    }
+
+    private fun personalContains(personal: List<String>, token: String): Boolean {
+        for (i in personal.indices) if (personal[i].equals(token, ignoreCase = true)) return true
+        return false
+    }
+
+    /** Adds [candidate] unless an earlier one is the same word ignoring case, as distinctBy { it.lowercase() } did. */
+    private fun addDistinct(candidates: ArrayList<String>, candidate: String) {
+        for (i in candidates.indices) if (sameWordIgnoringCase(candidates[i], candidate)) return
+        candidates.add(candidate)
+    }
+
+    private fun sameWordIgnoringCase(a: String, b: String): Boolean =
+        a == b || a.lowercase() == b.lowercase()
+
+    /** The first [limit] elements, as take(limit): a new list, or the same exception for a negative limit. */
+    private fun firstOf(list: List<String>, limit: Int): List<String> {
+        if (limit < 0) return list.take(limit)
+        val n = minOf(limit, list.size)
+        val out = ArrayList<String>(n)
+        for (i in 0 until n) out.add(list[i])
+        return out
     }
 
     /**
