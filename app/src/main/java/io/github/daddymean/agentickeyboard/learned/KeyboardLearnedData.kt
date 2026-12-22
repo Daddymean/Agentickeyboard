@@ -3,6 +3,7 @@ package io.github.daddymean.agentickeyboard.learned
 import android.content.SharedPreferences
 import androidx.room.withTransaction
 import io.github.daddymean.agentickeyboard.db.AppDatabase
+import io.github.daddymean.agentickeyboard.db.NextWordCache
 import io.github.daddymean.agentickeyboard.db.KeyboardRepository
 import io.github.daddymean.agentickeyboard.db.WordLearningQueue
 import io.github.daddymean.agentickeyboard.db.refreshProsodyBaseline
@@ -140,6 +141,8 @@ class KeyboardLearnedData(
             else -> mapOf(entry.store to deleteOne(entry))
         }
         if (counts.values.sum() > 0 && entry.store.inRoom) scrubWal()
+        // LAB-023: a deleted word or pair may change next-word predictions.
+        if ((counts[KeyboardStore.WORD_PAIRS] ?: 0) > 0) NextWordCache.invalidate()
         return counts
     }
 
@@ -208,6 +211,8 @@ class KeyboardLearnedData(
     suspend fun clearCounted(store: KeyboardStore): Map<KeyboardStore, Int> {
         val counts = clearNoScrub(store)
         if (counts.values.sum() > 0 && store.inRoom) scrubWal()
+        // LAB-023: clearing learned words or word pairs drops next-word pairs.
+        if ((counts[KeyboardStore.WORD_PAIRS] ?: 0) > 0) NextWordCache.invalidate()
         return counts
     }
 
@@ -218,6 +223,7 @@ class KeyboardLearnedData(
         if (room.any { m -> m.values.any { it > 0 } }) scrubWal()
         diagnostics?.clear()
         val total = (room + other).flatMap { it.entries }.groupBy({ it.key }, { it.value }).mapValues { it.value.sum() }
+        NextWordCache.invalidate() // LAB-023: every next-word pair is gone
         return KeyboardStore.values().associateWith { total[it] ?: 0 }
     }
 
