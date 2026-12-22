@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import io.github.daddymean.agentickeyboard.db.AppDatabase
 import io.github.daddymean.agentickeyboard.db.KeyboardRepository
+import io.github.daddymean.agentickeyboard.util.LatencyMeter
 import io.github.daddymean.agentickeyboard.util.LocalSpelling
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -17,6 +18,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * LAB-021 guard: predictions are computed by one long-lived worker fed by a conflated channel
@@ -45,6 +51,10 @@ class PredictionWorkerTest {
 
     @After
     fun tearDown() {
+        releaseQueries.countDown()
+        gatedDbs.forEach { it.close() }
+        queryThreads.shutdownNow()
+        LatencyMeter.reset()
         LocalSpelling.shared = previous
         db.close()
     }
@@ -104,5 +114,86 @@ class PredictionWorkerTest {
         vm.onEditorStarted(null, inputType = android.text.InputType.TYPE_CLASS_TEXT)
         settle()
         assertEquals(emptyList<String>(), words())
+    }
+
+    // --- SUGGESTIONS latency recording (Codex P2 on #269) ---
+    // Room queries on the gated database wait while [holdQueries] is set, so a next-word
+    // lookup can be kept in flight while newer requests queue behind it.
+
+    private val queryThreads = Executors.newCachedThreadPool()
+    private val holdQueries = AtomicBoolean(false)
+    private val queryHeld = CountDownLatch(1)
+    private val releaseQueries = CountDownLatch(1)
+    private val gatedDbs = mutableListOf<AppDatabase>()
+
+    private val gatingExecutor = Executor { command ->
+        queryThreads.execute {
+            if (holdQueries.get()) {
+                queryHeld.countDown()
+                releaseQueries.await(10, TimeUnit.SECONDS)
+            }
+            command.run()
+        }
+    }
+
+    private fun suggestionsCount() = LatencyMeter.summary(LatencyMeter.Metric.SUGGESTIONS)?.count ?: 0
+    private fun suggestionsMaxMs() = LatencyMeter.summary(LatencyMeter.Metric.SUGGESTIONS)?.maxMs ?: -1.0
+
+    private fun gatedViewModel(): KeyboardViewModel {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val gated = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).setQueryExecutor(gatingExecutor).build()
+        gatedDbs += gated
+        return KeyboardViewModel(KeyboardRepository(gated))
+    }
+
+    private fun releaseHeldQueries() {
+        holdQueries.set(false)
+        releaseQueries.countDown()
+    }
+
+    @Test
+    fun suggestionsLatencyIncludesTheWaitBehindAnOlderComputation() {
+        val gvm = gatedViewModel()
+        settle()
+        holdQueries.set(true)
+        try {
+            gvm.setInputText("hello ")            // next-word lookup blocks in Room
+            assertTrue("lookup did not start", queryHeld.await(5, TimeUnit.SECONDS))
+            LatencyMeter.reset()
+            gvm.setInputText("world ")            // waits in the channel behind "hello "
+            Thread.sleep(300)
+        } finally {
+            releaseHeldQueries()
+        }
+        settle { suggestionsCount() > 0 }
+        settle()
+        assertEquals("only the published result is recorded", 1, suggestionsCount())
+        assertTrue(
+            "recorded " + suggestionsMaxMs() + " ms, but the request waited at least 300 ms in the queue",
+            suggestionsMaxMs() >= 250.0
+        )
+    }
+
+    @Test
+    fun supersededComputationRecordsNoSuggestionsSample() {
+        val gvm = gatedViewModel()
+        settle()
+        holdQueries.set(true)
+        try {
+            LatencyMeter.reset()
+            gvm.setInputText("hello ")            // starts, then blocks in Room
+            assertTrue("lookup did not start", queryHeld.await(5, TimeUnit.SECONDS))
+            gvm.setPredictiveSuggestionsPaused(true) // the in-flight lookup can no longer publish
+        } finally {
+            releaseHeldQueries()
+        }
+        settle()
+        assertEquals(emptyList<String>(), gvm.predictiveSuggestions.value.map { it.word })
+        assertEquals("a superseded computation must not be recorded", 0, suggestionsCount())
+
+        // The next published result is recorded again.
+        gvm.setPredictiveSuggestionsPaused(false)
+        settle { suggestionsCount() > 0 }
+        assertEquals(1, suggestionsCount())
     }
 }

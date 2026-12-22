@@ -435,7 +435,9 @@ class KeyboardViewModel(
     private val predictionGeneration = java.util.concurrent.atomic.AtomicInteger()
     private var predictionWorker: Job? = null
 
-    private class PredictionRequest(val text: String, val generation: Int)
+    // [submittedAtNs] is taken when the text change submits the request, so the SUGGESTIONS
+    // latency includes any time the request waits in the channel behind an older computation.
+    private class PredictionRequest(val text: String, val generation: Int, val submittedAtNs: Long)
 
     // Last text pushed through setInputText; null until the first sync so the
     // initial (possibly empty) editor state still seeds predictions.
@@ -1567,7 +1569,7 @@ class KeyboardViewModel(
             return
         }
         ensurePredictionWorker()
-        predictionRequests.trySend(PredictionRequest(activeText, generation))
+        predictionRequests.trySend(PredictionRequest(activeText, generation, System.nanoTime()))
     }
 
     private fun ensurePredictionWorker() {
@@ -1577,9 +1579,11 @@ class KeyboardViewModel(
                 val generation = request.generation
                 // Superseded while it waited: a newer request carries the newest text.
                 if (predictionStale(generation)) continue
-                val requestedAt = System.nanoTime()
-                computePredictiveSuggestions(request.text, generation)
-                LatencyMeter.record(LatencyMeter.Metric.SUGGESTIONS, System.nanoTime() - requestedAt)
+                // Only a result that is actually published counts: a computation superseded
+                // by a newer request, a pause or an editor change never reaches the strip.
+                if (computePredictiveSuggestions(request.text, generation)) {
+                    LatencyMeter.record(LatencyMeter.Metric.SUGGESTIONS, System.nanoTime() - request.submittedAtNs)
+                }
             }
         }
     }
@@ -1588,13 +1592,16 @@ class KeyboardViewModel(
     private fun predictionStale(generation: Int): Boolean =
         predictionGeneration.get() != generation || predictiveSuggestionsPaused
 
-    /** Publishes [chips] unless a newer request, a pause or an editor change superseded [generation]. */
-    private fun publishPredictiveSuggestions(generation: Int, chips: List<PredictionChip>) {
-        if (!predictionStale(generation)) _predictiveSuggestions.value = chips
+    /** Publishes [chips] unless a newer request, a pause or an editor change superseded [generation]. Returns whether they were published. */
+    private fun publishPredictiveSuggestions(generation: Int, chips: List<PredictionChip>): Boolean {
+        if (predictionStale(generation)) return false
+        _predictiveSuggestions.value = chips
+        return true
     }
 
-    private suspend fun computePredictiveSuggestions(activeText: String, generation: Int) {
-        when {
+    /** Computes and publishes the strip for [activeText]; returns whether the result was published. */
+    private suspend fun computePredictiveSuggestions(activeText: String, generation: Int): Boolean {
+        return when {
             activeText.isEmpty() -> {
                 val topWords = topVocabulary.value.take(3).map { it.word }
                 publishPredictiveSuggestions(generation, PredictionChip.unbound(if (topWords.isNotEmpty()) {
