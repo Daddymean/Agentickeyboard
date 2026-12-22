@@ -108,7 +108,7 @@ class Lab023PersonalWordsEquivalenceTest {
                         val fresh = vm.topVocabulary.value.map { it.word }
                         val expected = oracle(vm, repo, prefix, fresh)
                         if (srcBefore !== vm.topVocabulary.value) { moved++; continue }
-                        
+                        assertEquals("strip for '$prefix'", expected, shown)
                         stripChecks++
                         assertTrue(shown.size <= 3)
                     }
