@@ -129,6 +129,36 @@ class AiResultGuardTest {
     }
 
     @Test
+    fun `rewritten heading survives every wrapper and length expectation`() {
+        val body = "We will check the final draft on Monday and send the complete proposal to everyone before the afternoon meeting."
+        val input = "This is the plan we have agreed:\n$body"
+        val rewritten = "Here is the plan:\n$body"
+        val wrapped = listOf(
+            rewritten,
+            "```text\n$rewritten\n```",
+            "Here is the rewritten text:\n$rewritten",
+            "Here is the rewritten text:\n```text\n$rewritten\n```"
+        )
+        assertFalse(AiResultGuard.isCutOff(input, body))
+        for (expectation in LengthExpectation.entries) {
+            for (raw in wrapped) {
+                assertEquals(rewritten, AiResultGuard.vet(input, raw, expectation))
+            }
+        }
+    }
+
+    @Test
+    fun `ordinary reworded headings are not narration`() {
+        val input = "Our decisions:\n$fixed"
+        for (heading in listOf("Here are our next steps:", "Below is the schedule:", "I've revised the plan:")) {
+            val output = "$heading\n$fixed"
+            assertEquals(output, AiResultGuard.clean(input, output))
+        }
+        assertEquals(fixed, AiResultGuard.clean(input, "Here is a shorter version:\n$fixed"))
+        assertEquals(fixed, AiResultGuard.clean(input, "I've corrected the text:\n$fixed"))
+    }
+
+    @Test
     fun `a code fence is unwrapped`() {
         assertEquals(fixed, AiResultGuard.clean(draft, "```\n$fixed\n```"))
         assertEquals(fixed, AiResultGuard.clean(draft, "```text\n$fixed\n```"))
