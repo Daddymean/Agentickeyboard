@@ -147,6 +147,24 @@ object AiResultGuard {
         RegexOption.IGNORE_CASE
     )
 
+    // Plural introductions can be genuine headings ("Here are the corrections:").
+    // Require an extra chat cue rather than deleting a newly written heading.
+    private val EXPLICIT_PLURAL_PREAMBLE_LINE = Regex(
+        "^(?:sure|okay|ok|certainly|of course|absolutely)[,!.]?\\s+" +
+            "(?:here(?:'s| is| are)|below (?:is|are))\\s+(?:(?:the|your|my)\\s+)?" +
+            "(?:(?:corrected|fixed|proofread|rewritten|revised|edited|improved|polished|shortened|condensed|shorter|longer|clearer|more concise|more formal|more professional)\\s+" +
+            "(?:texts|versions|outputs|answers|rewrites|drafts|messages|sentences|paragraphs)|(?:rewrites|corrections))\\s*:\\s*$",
+        RegexOption.IGNORE_CASE
+    )
+
+    // Addressing the recipient's text is stronger evidence of model narration.
+    private val EXPLICIT_RECIPIENT_PREAMBLE_LINE = Regex(
+        "^(?:(?:sure|okay|ok|certainly|of course|absolutely)[,!.]?\\s+)?" +
+            "i(?:'ve| have)\\s+(?:corrected|fixed|proofread|rewritten|revised|edited|shortened|improved|polished|condensed)\\s+" +
+            "your\\s+(?:texts?|drafts?|messages?|sentences?|paragraphs?)\\s*:\\s*$",
+        RegexOption.IGNORE_CASE
+    )
+
     /** How many light word fixes still count as the user's own line, not chat. */
     private const val MAX_WORDING_EDITS = 2
 
@@ -175,7 +193,11 @@ object AiResultGuard {
         // it ("Here is the plans:" -> "Here are the plans:"), is not chat.
         val lines = out.lines()
         val first = lines.first().trim()
-        if (first.isNotEmpty() && PREAMBLE_LINE.matches(first) && !correspondsToUserLine(inputFirst, first)) {
+        if (first.isNotEmpty() &&
+            (PREAMBLE_LINE.matches(first) || EXPLICIT_PLURAL_PREAMBLE_LINE.matches(first) ||
+                EXPLICIT_RECIPIENT_PREAMBLE_LINE.matches(first)) &&
+            !correspondsToUserLine(inputFirst, first)
+        ) {
             out = lines.drop(1).joinToString("\n").trim()
         }
 
