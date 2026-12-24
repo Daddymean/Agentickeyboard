@@ -134,10 +134,16 @@ object AiResultGuard {
         return body.trim().removeSuffix("```").trim()
     }
 
+    // Strip explicit model narration, not arbitrary "Here is …:" headings.
+    // A rewrite can legitimately introduce a new heading unrelated to the first
+    // line of the input; preserving ambiguous content avoids silent data loss.
     private val PREAMBLE_LINE = Regex(
         "^(?:(?:sure|okay|ok|certainly|of course|absolutely)[,!.]?\\s+)?" +
-            "(?:here(?:'s| is| are)|below is|i(?:'ve| have)\\s+(?:corrected|fixed|proofread|rewritten|revised))" +
-            "[^\\n]{0,100}:\\s*$",
+            "(?:(?:here(?:'s| is| are)|below is)\\s+(?:(?:the|a|an|your|my)\\s+)?" +
+            "(?:(?:corrected|fixed|proofread|rewritten|revised|edited|improved|polished|shortened|condensed|shorter|longer|clearer|more concise|more formal|more professional)\\s+" +
+            "(?:text|version|output|answer|rewrite|draft|message|sentence|paragraph)|(?:rewrite|proofread|correction))|" +
+            "i(?:'ve| have)\\s+(?:corrected|fixed|proofread|rewritten|revised|edited|shortened|improved)\\s+" +
+            "(?:(?:the|your)\\s+)?(?:text|draft|message|sentence|paragraph))\\s*:\\s*$",
         RegexOption.IGNORE_CASE
     )
 
