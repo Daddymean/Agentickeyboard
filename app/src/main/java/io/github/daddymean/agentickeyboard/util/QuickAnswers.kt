@@ -32,12 +32,50 @@ object QuickAnswers {
 
     private const val MAX_CHARS = 64
 
-    fun answer(text: String): Answer? = answer(text, LocalDate.now())
+    // LAB-021: this runs on every keystroke. LocalDate.now() copies the default time zone
+    // on each call, so it is only read when a date phrase could match, and ordinary words
+    // (no digit, no "=", not a date word) return before any substring or regex is built.
+    fun answer(text: String): Answer? = answerOrNull(text, null)
 
-    fun answer(text: String, today: LocalDate): Answer? {
+    fun answer(text: String, today: LocalDate): Answer? = answerOrNull(text, today)
+
+    private fun answerOrNull(text: String, today: LocalDate?): Answer? {
         if (text.isEmpty() || text.last().isWhitespace()) return null
-        val word = text.takeLastWhile { !it.isWhitespace() }
-        return math(word) ?: unit(text, word) ?: relativeDate(text, word, today)
+        var start = text.length
+        while (start > 0 && !text[start - 1].isWhitespace()) start--
+        var digit = false
+        for (i in start until text.length) if (text[i].isDigit()) { digit = true; break }
+        val dateWord = isDateTrigger(text, start)
+        if (!digit && !dateWord && text.last() != '=') {
+            // A unit after a separate number ("5 km") needs a digit in the word before it.
+            var p = start - 1
+            while (p >= 0 && text[p].isWhitespace()) p--
+            var prevDigit = false
+            while (p >= 0 && !text[p].isWhitespace()) {
+                if (text[p].isDigit()) { prevDigit = true; break }
+                p--
+            }
+            if (!prevDigit) return null
+        }
+        val word = text.substring(start)
+        return math(word) ?: unit(text, word)
+            ?: if (dateWord) relativeDate(text, word, today ?: LocalDate.now()) else null
+    }
+
+    /** True when text[start until text.length] is a date trigger word, ignoring ASCII case. */
+    private fun isDateTrigger(text: String, start: Int): Boolean {
+        val len = text.length - start
+        if (len !in 3..9) return false
+        for (trigger in DATE_TRIGGERS) {
+            if (trigger.length != len) continue
+            var same = true
+            for (k in 0 until len) {
+                val c = text[start + k]
+                if ((if (c in 'A'..'Z') c + 32 else c) != trigger[k]) { same = false; break }
+            }
+            if (same) return true
+        }
+        return false
     }
 
     // --- math ------------------------------------------------------------------------
