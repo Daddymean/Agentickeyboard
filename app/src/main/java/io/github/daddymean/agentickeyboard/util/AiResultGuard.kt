@@ -134,10 +134,34 @@ object AiResultGuard {
         return body.trim().removeSuffix("```").trim()
     }
 
+    // Strip explicit model narration, not arbitrary "Here is …:" headings.
+    // A rewrite can legitimately introduce a new heading unrelated to the first
+    // line of the input; preserving ambiguous content avoids silent data loss.
     private val PREAMBLE_LINE = Regex(
         "^(?:(?:sure|okay|ok|certainly|of course|absolutely)[,!.]?\\s+)?" +
-            "(?:here(?:'s| is| are)|below is|i(?:'ve| have)\\s+(?:corrected|fixed|proofread|rewritten|revised))" +
-            "[^\\n]{0,100}:\\s*$",
+            "(?:(?:here(?:'s| is| are)|below is)\\s+(?:(?:the|a|an|your|my)\\s+)?" +
+            "(?:(?:corrected|fixed|proofread|rewritten|revised|edited|improved|polished|shortened|condensed|shorter|longer|clearer|more concise|more formal|more professional)\\s+" +
+            "(?:text|version|output|answer|rewrite|draft|message|sentence|paragraph)|(?:rewrite|proofread|correction))|" +
+            "i(?:'ve| have)\\s+(?:corrected|fixed|proofread|rewritten|revised|edited|shortened|improved)\\s+" +
+            "(?:(?:the|your)\\s+)?(?:text|draft|message|sentence|paragraph))\\s*:\\s*$",
+        RegexOption.IGNORE_CASE
+    )
+
+    // Plural introductions can be genuine headings ("Here are the corrections:").
+    // Require an extra chat cue rather than deleting a newly written heading.
+    private val EXPLICIT_PLURAL_PREAMBLE_LINE = Regex(
+        "^(?:sure|okay|ok|certainly|of course|absolutely)[,!.]?\\s+" +
+            "(?:here(?:'s| is| are)|below (?:is|are))\\s+(?:(?:the|your|my)\\s+)?" +
+            "(?:(?:corrected|fixed|proofread|rewritten|revised|edited|improved|polished|shortened|condensed|shorter|longer|clearer|more concise|more formal|more professional)\\s+" +
+            "(?:texts|versions|outputs|answers|rewrites|drafts|messages|sentences|paragraphs)|(?:rewrites|corrections))\\s*:\\s*$",
+        RegexOption.IGNORE_CASE
+    )
+
+    // Addressing the recipient's text is stronger evidence of model narration.
+    private val EXPLICIT_RECIPIENT_PREAMBLE_LINE = Regex(
+        "^(?:(?:sure|okay|ok|certainly|of course|absolutely)[,!.]?\\s+)?" +
+            "i(?:'ve| have)\\s+(?:corrected|fixed|proofread|rewritten|revised|edited|shortened|improved|polished|condensed)\\s+" +
+            "your\\s+(?:texts?|drafts?|messages?|sentences?|paragraphs?)\\s*:\\s*$",
         RegexOption.IGNORE_CASE
     )
 
@@ -169,7 +193,11 @@ object AiResultGuard {
         // it ("Here is the plans:" -> "Here are the plans:"), is not chat.
         val lines = out.lines()
         val first = lines.first().trim()
-        if (first.isNotEmpty() && PREAMBLE_LINE.matches(first) && !correspondsToUserLine(inputFirst, first)) {
+        if (first.isNotEmpty() &&
+            (PREAMBLE_LINE.matches(first) || EXPLICIT_PLURAL_PREAMBLE_LINE.matches(first) ||
+                EXPLICIT_RECIPIENT_PREAMBLE_LINE.matches(first)) &&
+            !correspondsToUserLine(inputFirst, first)
+        ) {
             out = lines.drop(1).joinToString("\n").trim()
         }
 
