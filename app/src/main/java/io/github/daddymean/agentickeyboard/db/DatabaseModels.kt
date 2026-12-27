@@ -1371,16 +1371,33 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
 
     /** Atomically bumps a word-pair count, inserting it on first use. */
     suspend fun recordBigram(first: String, second: String) {
-        db.wordBigramDao().upsert(first, second)
+        try {
+            db.wordBigramDao().upsert(first, second)
+        } finally {
+            NextWordCache.invalidate()
+        }
     }
 
+    /**
+     * LAB-023: answered from [NextWordCache] when the same lookup was made since the last
+     * write to `word_bigrams`; otherwise the same query and mapping as before.
+     */
     suspend fun nextWords(word: String, limit: Int = 3): List<String> {
-        return db.wordBigramDao().nextWords(word, limit).map { it.secondWord }
+        val d = db
+        val generation = NextWordCache.generation
+        NextWordCache.get(d, word, limit, generation)?.let { return it }
+        val words = d.wordBigramDao().nextWords(word, limit).map { it.secondWord }
+        NextWordCache.put(d, word, limit, generation, words)
+        return words
     }
 
     suspend fun clearBigrams() {
         WordLearningQueue.discard()
-        db.wordBigramDao().clearAll()
+        try {
+            db.wordBigramDao().clearAll()
+        } finally {
+            NextWordCache.invalidate()
+        }
     }
 
     // --- User-defined slash commands ---
@@ -1477,20 +1494,28 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
     suspend fun flushWordLearning() {
         val batch = WordLearningQueue.take() ?: return
         val d = db
-        d.withTransaction {
-            if (WordLearningQueue.generation != batch.generation) return@withTransaction
-            val vocab = d.userVocabularyDao()
-            for ((word, delta) in batch.words) {
-                if (vocab.addWordCount(word, delta, batch.queuedAtMs) == 0) {
-                    vocab.insertWord(UserVocabulary(word = word, count = delta, lastUsed = batch.queuedAtMs))
+        // LAB-023: invalidate in finally. If the caller is cancelled after Room commits the
+        // transaction but before it resumes, withTransaction throws, and the invalidation
+        // must still run so the cache does not keep serving the pre-flush answers.
+        try {
+            d.withTransaction {
+                if (WordLearningQueue.generation != batch.generation) return@withTransaction
+                val vocab = d.userVocabularyDao()
+                for ((word, delta) in batch.words) {
+                    if (vocab.addWordCount(word, delta, batch.queuedAtMs) == 0) {
+                        vocab.insertWord(UserVocabulary(word = word, count = delta, lastUsed = batch.queuedAtMs))
+                    }
+                }
+                val bigrams = d.wordBigramDao()
+                for ((pair, delta) in batch.pairs) {
+                    if (bigrams.addCount(pair.first, pair.second, delta) == 0) {
+                        bigrams.insert(WordBigram(firstWord = pair.first, secondWord = pair.second, count = delta))
+                    }
                 }
             }
-            val bigrams = d.wordBigramDao()
-            for ((pair, delta) in batch.pairs) {
-                if (bigrams.addCount(pair.first, pair.second, delta) == 0) {
-                    bigrams.insert(WordBigram(firstWord = pair.first, secondWord = pair.second, count = delta))
-                }
-            }
+        } finally {
+            // LAB-023: pairs may have changed; runs after the transaction committed (or failed).
+            if (batch.pairs.isNotEmpty()) NextWordCache.invalidate()
         }
     }
 

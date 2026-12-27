@@ -1599,6 +1599,20 @@ class KeyboardViewModel(
         return true
     }
 
+    // LAB-023: the personal word list only changes when topVocabulary emits a new list, so
+    // the mapped words are kept for that list instead of rebuilt on every keystroke.
+    private var personalWordsSource: List<UserVocabulary>? = null
+    private var personalWordsCache: List<String> = emptyList()
+
+    private fun personalWords(): List<String> {
+        val source = topVocabulary.value
+        if (source !== personalWordsSource) {
+            personalWordsCache = source.map { it.word }
+            personalWordsSource = source
+        }
+        return personalWordsCache
+    }
+
     /** Computes and publishes the strip for [activeText]; returns whether the result was published. */
     private suspend fun computePredictiveSuggestions(activeText: String, generation: Int): Boolean {
         return when {
@@ -1623,7 +1637,7 @@ class KeyboardViewModel(
                 val sourceWord = activeText.lastWordOrNull().orEmpty()
                 val lastWord = sourceWord.lowercase()
                 val completions = if (lastWord.isNotEmpty()) {
-                    val personal = topVocabulary.value.map { it.word }
+                    val personal = personalWords()
                     val learned = learnedCorrections.value.firstOrNull { it.typo == lastWord }?.correction
                     // KEYBOARD-019: keyboard-aware corrections, off in sensitive fields;
                     // tap positions only while learning is allowed.

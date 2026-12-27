@@ -1,0 +1,114 @@
+LAB-023 results (box JVM, Robolectric, JDK 21). Baseline = exp/022-proximity-spelling-alloc @ 26f9361; after = LAB-023.
+
+== Breakdown of the post-LAB-022 keystroke (Lab023BreakdownBenchmark, baseline run, per-key thread snapshots; 462 letter keys, 96 space keys)
+    LAB-023BD letter keys=462 share=0.828
+    LAB-023BD   letter inside setInputText  SDK 35 Main Thread: 1303 B/key
+    LAB-023BD   letter inside setInputText  DefaultDispatcher-worker: 1 B/key
+    LAB-023BD   letter after (delay+idle) SDK 35 Main Thread: 1772 B/key
+    LAB-023BD   letter after (delay+idle) DefaultDispatcher-worker: 543 B/key
+    LAB-023BD   letter total 3620 B/key
+    LAB-023BD space keys=96 share=0.172
+    LAB-023BD   space inside setInputText  SDK 35 Main Thread: 1387 B/key
+    LAB-023BD   space after (delay+idle) arch_disk_io_*: 6320 B/key
+    LAB-023BD   space after (delay+idle) SDK 35 Main Thread: 1522 B/key
+    LAB-023BD   space total 9229 B/key
+    LAB-023BD all keys 4585 B/key (4.48 KiB)
+    LAB-023BD harness delay(3)+idle with no keystroke: 1115 B per iteration
+BUILD SUCCESSFUL in 29s
+harness cost (no keystroke):
+    LAB-023BD harness delay(3)+idle with no keystroke: 1115 B per iteration
+    LAB-023BD harness delay(3) only: /127.0.0.1:37964 to /127.0.0.1:33707 workers Thread 2=0, SDK 35 Main Thread=989
+    LAB-023BD harness idle only: /127.0.0.1:37964 to /127.0.0.1:33707 workers Thread 2=0, SDK 35 Main Thread=179
+    LAB-023BD harness delay+idle: /127.0.0.1:37964 to /127.0.0.1:33707 workers Thread 2=0, SDK 35 Main Thread=1141
+
+== Differential probes on the baseline (component removed; whole-keystroke B/key, Lab023BreakdownBenchmark)
+[base] all keys 4584 B/key (4.48 KiB)
+[no-inputflow] (_inputText emit removed) all keys 4584 B/key (4.48 KiB)
+[no-proofread-sched] (scheduleProofread call removed) all keys 4584 B/key (4.48 KiB)
+[no-update-pred] (updatePredictiveSuggestions not called) all keys 985 B/key (0.96 KiB)
+[no-compute] (worker skips computePredictiveSuggestions) all keys 1170 B/key (1.14 KiB)
+[no-spelling] (LocalSpelling.predictiveSuggestions skipped) all keys 4185 B/key (4.09 KiB)
+[no-publish] (strip not published to the StateFlow) all keys 4420 B/key (4.32 KiB)
+[no-nextwords] (repository.nextWords returns emptyList without querying) all keys 3310 B/key (3.23 KiB)
+[no-personal-map] (personal = emptyList instead of topVocabulary.value.map { it.word }) all keys 3988 B/key (3.90 KiB)
+[no-latency] (LatencyMeter.record removed) all keys 4583 B/key (4.48 KiB)
+[no-quick] did not compile (probe invalid), not measured
+
+== JFR allocation samples during 40 measured passes of the baseline keystroke path (sampled, indicative only)
+samples in window 411
+65.8 % 63695 KB SDK 35 Main Thread
+10.0 % 9666 KB DefaultDispatcher-worker-3
+6.0 % 5825 KB arch_disk_io_0
+6.0 % 5799 KB arch_disk_io_1
+5.9 % 5686 KB arch_disk_io_2
+5.7 % 5544 KB arch_disk_io_3
+0.6 % 583 KB JFR Periodic Tasks
+0.0 % 24 KB Finalizer
+0.0 % 18 KB C1 CompilerThread0
+== class
+556 B/key-ish 12.2 % ('SDK 35 Main Thread', 'byte[]')
+
+== base run 1
+LAB-021 keystroke path (558 keystrokes, ViewModel only, Robolectric box JVM): allocated 4.48 KiB/keystroke all threads, CPU all threads 0.272 ms/keystroke, wall 3.25 ms/keystroke incl. 3 ms wait
+LAB-023BD all keys 4560 B/key (4.45 KiB)
+LAB-021 keystroke path (558 keystrokes, ViewModel only, Robolectric box JVM): allocated 4.52 KiB/keystroke all threads, CPU all threads 0.179 ms/keystroke, wall 3.20 ms/keystroke incl. 3 ms wait
+LAB-023NW repository.nextWords(hit): 7445 B/call, 156.0 us/call (sink 6000)
+LAB-023NW repository.nextWords(miss): 6568 B/call, 100.7 us/call (sink 0)
+LAB-023NW dao.nextWords(hit): 6880 B/call, 63.6 us/call (sink 6000)
+LAB-023NW repository.nextWords(hit) from Dispatchers.Default: 7690 B/call, 39.5 us/call (sink 6000)
+PREDICT proximity=on  over 4048 keystrokes: p50 0.001 ms, p95 0.283 ms, p99 0.440 ms, max 0.601 ms
+PREDICT proximity=off over 4048 keystrokes: p50 0.001 ms, p95 0.007 ms, p99 0.014 ms, max 0.027 ms
+== base run 2
+LAB-021 keystroke path (558 keystrokes, ViewModel only, Robolectric box JVM): allocated 4.43 KiB/keystroke all threads, CPU all threads 0.287 ms/keystroke, wall 3.27 ms/keystroke incl. 3 ms wait
+LAB-023BD all keys 4564 B/key (4.46 KiB)
+LAB-021 keystroke path (558 keystrokes, ViewModel only, Robolectric box JVM): allocated 4.52 KiB/keystroke all threads, CPU all threads 0.160 ms/keystroke, wall 3.20 ms/keystroke incl. 3 ms wait
+LAB-023NW repository.nextWords(hit): 7355 B/call, 124.8 us/call (sink 6000)
+LAB-023NW repository.nextWords(miss): 6590 B/call, 108.0 us/call (sink 0)
+LAB-023NW dao.nextWords(hit): 6871 B/call, 38.7 us/call (sink 6000)
+LAB-023NW repository.nextWords(hit) from Dispatchers.Default: 7667 B/call, 41.8 us/call (sink 6000)
+PREDICT proximity=on  over 4048 keystrokes: p50 0.001 ms, p95 0.287 ms, p99 0.453 ms, max 0.629 ms
+PREDICT proximity=off over 4048 keystrokes: p50 0.001 ms, p95 0.007 ms, p99 0.015 ms, max 0.036 ms
+== base run 3
+LAB-021 keystroke path (558 keystrokes, ViewModel only, Robolectric box JVM): allocated 4.48 KiB/keystroke all threads, CPU all threads 0.272 ms/keystroke, wall 3.24 ms/keystroke incl. 3 ms wait
+LAB-023BD all keys 4319 B/key (4.22 KiB)
+LAB-021 keystroke path (558 keystrokes, ViewModel only, Robolectric box JVM): allocated 4.49 KiB/keystroke all threads, CPU all threads 0.171 ms/keystroke, wall 3.20 ms/keystroke incl. 3 ms wait
+LAB-023NW repository.nextWords(hit): 7464 B/call, 105.1 us/call (sink 6000)
+LAB-023NW repository.nextWords(miss): 6591 B/call, 75.2 us/call (sink 0)
+LAB-023NW dao.nextWords(hit): 6859 B/call, 49.2 us/call (sink 6000)
+LAB-023NW repository.nextWords(hit) from Dispatchers.Default: 7661 B/call, 97.9 us/call (sink 6000)
+PREDICT proximity=on  over 4048 keystrokes: p50 0.001 ms, p95 0.283 ms, p99 0.447 ms, max 0.633 ms
+PREDICT proximity=off over 4048 keystrokes: p50 0.001 ms, p95 0.008 ms, p99 0.016 ms, max 0.040 ms
+== after run 1
+LAB-021 keystroke path (558 keystrokes, ViewModel only, Robolectric box JVM): allocated 2.74 KiB/keystroke all threads, CPU all threads 0.198 ms/keystroke, wall 3.25 ms/keystroke incl. 3 ms wait
+LAB-023BD all keys 2834 B/key (2.77 KiB)
+LAB-021 keystroke path (558 keystrokes, ViewModel only, Robolectric box JVM): allocated 2.76 KiB/keystroke all threads, CPU all threads 0.101 ms/keystroke, wall 3.18 ms/keystroke incl. 3 ms wait
+LAB-023NW repository.nextWords(hit): 207 B/call, 1.0 us/call (sink 6000)
+LAB-023NW repository.nextWords(miss): 328 B/call, 1.0 us/call (sink 0)
+LAB-023NW dao.nextWords(hit): 7336 B/call, 107.9 us/call (sink 6000)
+LAB-023NW repository.nextWords(hit) from Dispatchers.Default: 873 B/call, 15.5 us/call (sink 6000)
+PREDICT proximity=on  over 4048 keystrokes: p50 0.001 ms, p95 0.284 ms, p99 0.447 ms, max 0.834 ms
+PREDICT proximity=off over 4048 keystrokes: p50 0.001 ms, p95 0.007 ms, p99 0.014 ms, max 0.031 ms
+== after run 2
+LAB-021 keystroke path (558 keystrokes, ViewModel only, Robolectric box JVM): allocated 2.74 KiB/keystroke all threads, CPU all threads 0.153 ms/keystroke, wall 3.22 ms/keystroke incl. 3 ms wait
+LAB-023BD all keys 2835 B/key (2.77 KiB)
+LAB-021 keystroke path (558 keystrokes, ViewModel only, Robolectric box JVM): allocated 2.76 KiB/keystroke all threads, CPU all threads 0.103 ms/keystroke, wall 3.18 ms/keystroke incl. 3 ms wait
+LAB-023NW repository.nextWords(hit): 373 B/call, 2.9 us/call (sink 6000)
+LAB-023NW repository.nextWords(miss): 3373 B/call, 2.4 us/call (sink 0)
+LAB-023NW dao.nextWords(hit): 7333 B/call, 122.0 us/call (sink 6000)
+LAB-023NW repository.nextWords(hit) from Dispatchers.Default: 873 B/call, 15.8 us/call (sink 6000)
+PREDICT proximity=on  over 4048 keystrokes: p50 0.001 ms, p95 0.283 ms, p99 0.444 ms, max 0.594 ms
+PREDICT proximity=off over 4048 keystrokes: p50 0.001 ms, p95 0.007 ms, p99 0.015 ms, max 0.034 ms
+== after run 3
+LAB-021 keystroke path (558 keystrokes, ViewModel only, Robolectric box JVM): allocated 2.74 KiB/keystroke all threads, CPU all threads 0.194 ms/keystroke, wall 3.25 ms/keystroke incl. 3 ms wait
+LAB-023BD all keys 2835 B/key (2.77 KiB)
+LAB-021 keystroke path (558 keystrokes, ViewModel only, Robolectric box JVM): allocated 2.76 KiB/keystroke all threads, CPU all threads 0.099 ms/keystroke, wall 3.18 ms/keystroke incl. 3 ms wait
+LAB-023NW repository.nextWords(hit): 207 B/call, 1.2 us/call (sink 6000)
+LAB-023NW repository.nextWords(miss): 868 B/call, 1.0 us/call (sink 0)
+LAB-023NW dao.nextWords(hit): 7335 B/call, 115.8 us/call (sink 6000)
+LAB-023NW repository.nextWords(hit) from Dispatchers.Default: 873 B/call, 16.4 us/call (sink 6000)
+PREDICT proximity=on  over 4048 keystrokes: p50 0.001 ms, p95 0.284 ms, p99 0.437 ms, max 0.577 ms
+PREDICT proximity=off over 4048 keystrokes: p50 0.001 ms, p95 0.007 ms, p99 0.015 ms, max 0.030 ms
+
+== equivalence
+LAB-023EQ nextWords: 11512 comparisons identical to the direct query; 243 write steps; 1248 non-empty answers
+LAB-023EQ personalWords: 180 checks identical to topVocabulary.value.map { it.word } across 31 emitted lists; 362 strips identical to the strip computed from the freshly mapped list; 30 keys skipped because topVocabulary changed while the key was processed
