@@ -1494,23 +1494,29 @@ class KeyboardRepository(private val database: () -> AppDatabase) {
     suspend fun flushWordLearning() {
         val batch = WordLearningQueue.take() ?: return
         val d = db
-        d.withTransaction {
-            if (WordLearningQueue.generation != batch.generation) return@withTransaction
-            val vocab = d.userVocabularyDao()
-            for ((word, delta) in batch.words) {
-                if (vocab.addWordCount(word, delta, batch.queuedAtMs) == 0) {
-                    vocab.insertWord(UserVocabulary(word = word, count = delta, lastUsed = batch.queuedAtMs))
+        // LAB-023: invalidate in finally. If the caller is cancelled after Room commits the
+        // transaction but before it resumes, withTransaction throws, and the invalidation
+        // must still run so the cache does not keep serving the pre-flush answers.
+        try {
+            d.withTransaction {
+                if (WordLearningQueue.generation != batch.generation) return@withTransaction
+                val vocab = d.userVocabularyDao()
+                for ((word, delta) in batch.words) {
+                    if (vocab.addWordCount(word, delta, batch.queuedAtMs) == 0) {
+                        vocab.insertWord(UserVocabulary(word = word, count = delta, lastUsed = batch.queuedAtMs))
+                    }
+                }
+                val bigrams = d.wordBigramDao()
+                for ((pair, delta) in batch.pairs) {
+                    if (bigrams.addCount(pair.first, pair.second, delta) == 0) {
+                        bigrams.insert(WordBigram(firstWord = pair.first, secondWord = pair.second, count = delta))
+                    }
                 }
             }
-            val bigrams = d.wordBigramDao()
-            for ((pair, delta) in batch.pairs) {
-                if (bigrams.addCount(pair.first, pair.second, delta) == 0) {
-                    bigrams.insert(WordBigram(firstWord = pair.first, secondWord = pair.second, count = delta))
-                }
-            }
+        } finally {
+            // LAB-023: pairs may have changed; runs after the transaction committed (or failed).
+            if (batch.pairs.isNotEmpty()) NextWordCache.invalidate()
         }
-        // LAB-023: pairs may have changed; runs after the transaction committed (or failed).
-        if (batch.pairs.isNotEmpty()) NextWordCache.invalidate()
     }
 
     /** Atomically bumps a word's usage count, inserting it on first use. */
