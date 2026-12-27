@@ -129,6 +129,36 @@ class AiResultGuardTest {
     }
 
     @Test
+    fun `rewritten heading survives every wrapper and length expectation`() {
+        val body = "We will check the final draft on Monday and send the complete proposal to everyone before the afternoon meeting."
+        val input = "This is the plan we have agreed:\n$body"
+        val rewritten = "Here is the plan:\n$body"
+        val wrapped = listOf(
+            rewritten,
+            "```text\n$rewritten\n```",
+            "Here is the rewritten text:\n$rewritten",
+            "Here is the rewritten text:\n```text\n$rewritten\n```"
+        )
+        assertFalse(AiResultGuard.isCutOff(input, body))
+        for (expectation in LengthExpectation.entries) {
+            for (raw in wrapped) {
+                assertEquals(rewritten, AiResultGuard.vet(input, raw, expectation))
+            }
+        }
+    }
+
+    @Test
+    fun `ordinary reworded headings are not narration`() {
+        val input = "Our decisions:\n$fixed"
+        for (heading in listOf("Here are our next steps:", "Below is the schedule:", "I've revised the plan:")) {
+            val output = "$heading\n$fixed"
+            assertEquals(output, AiResultGuard.clean(input, output))
+        }
+        assertEquals(fixed, AiResultGuard.clean(input, "Here is a shorter version:\n$fixed"))
+        assertEquals(fixed, AiResultGuard.clean(input, "I've corrected the text:\n$fixed"))
+    }
+
+    @Test
     fun `a code fence is unwrapped`() {
         assertEquals(fixed, AiResultGuard.clean(draft, "```\n$fixed\n```"))
         assertEquals(fixed, AiResultGuard.clean(draft, "```text\n$fixed\n```"))
@@ -172,5 +202,38 @@ class AiResultGuardTest {
     fun `preamble is stripped before the length rule runs`() {
         // Preamble inflates the length; once removed the real answer is cut off.
         assertNull(AiResultGuard.vet(draft, "Here is the corrected text:\nI received it"))
+    }
+
+    @Test
+    fun `explicit courtesy plural introductions are removed`() {
+        for (intro in listOf("Sure, here are the corrections:", "Okay, below are the revised versions:", "Certainly, here are the rewritten sentences:")) {
+            assertEquals(fixed, AiResultGuard.clean(draft, "$intro\n$fixed"))
+            assertEquals(fixed, AiResultGuard.clean(draft, "$intro\n```text\n$fixed\n```"))
+            val own = "$intro\n$fixed"
+            assertEquals(own, AiResultGuard.clean(own, own))
+        }
+    }
+
+    @Test
+    fun `bare plural headings remain intact even with outer wrappers`() {
+        val body = "Correct the totals on the first invoice and revise the shipment dates before sending both documents to the team."
+        val input = "Action items:\n$body"
+        for (heading in listOf("Here are the corrections:", "Below are the revised versions:", "Here are the rewritten sentences:")) {
+            val output = "$heading\n$body"
+            for (expectation in LengthExpectation.entries) {
+                assertEquals(output, AiResultGuard.vet(input, output, expectation))
+                assertEquals(output, AiResultGuard.vet(input, "Here is the rewritten text:\n```text\n$output\n```", expectation))
+            }
+        }
+    }
+
+    @Test
+    fun `explicit first person narration with your content is removed`() {
+        assertEquals(fixed, AiResultGuard.clean(draft, "I've polished your text:\n$fixed"))
+        assertEquals(fixed, AiResultGuard.clean(draft, "I have condensed your sentences:\n$fixed"))
+        for (heading in listOf("I have polished my text:", "I have polished the text:")) {
+            val output = "$heading\n$fixed"
+            assertEquals(output, AiResultGuard.clean(draft, output))
+        }
     }
 }
