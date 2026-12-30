@@ -31,6 +31,10 @@ android {
     buildConfigField("String", "GEMINI_MODEL", "\"gemini-3.5-flash\"")
   }
 
+  androidResources {
+    noCompress += listOf("tflite", "litertlm")
+  }
+
   signingConfigs {
     create("release") {
       val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
@@ -163,6 +167,9 @@ dependencies {
   implementation(libs.litertlm.android) {
     exclude(group = "org.jetbrains.kotlin", module = "kotlin-reflect")
   }
+  // LiteRT 2.4.2 + Google Tensor NPU runtime (Apache-2.0) for single-engine on-device Parakeet dictation.
+  implementation(libs.litert)
+  implementation(libs.litert.npu.runtime.google.tensor)
   implementation(libs.moshi.core)
   // KEYBOARD-048: SQLCipher 4 (BSD-3-Clause, Zetetic LLC) encrypts agentic_keyboard_database
   // with a random key wrapped by the Android Keystore; see db/KeyboardDbCrypto.kt.

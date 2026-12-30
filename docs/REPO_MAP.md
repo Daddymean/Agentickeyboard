@@ -10,6 +10,7 @@ Read at session start (with [DECISIONS.md](DECISIONS.md)) instead of exploring t
 | `app/.../network/` | Retrofit client, Gemini request/response, `GeminiManager` |
 | `app/.../db/` | Room entities, DAOs, repository |
 | `app/.../util/` | Swipe decoder, `KeyboardSettings`, personal-model serializer, `EditorPrivacy` (sensitive and terminal editors, IME-window FLAG_SECURE decision, privateImeOptions `noPersonalizedLearning`), `TerminalKeys` (terminal key events, sticky Ctrl), `AiResultGuard` (model-output checks: thinking / preamble stripping, ~70% length rule), `ProofreadPolicy` (as-you-type proofread gates, routing, debounce) |
+| `app/.../dictation/` | Offline voice dictation: `ParakeetDictationEngine` (single quantized Parakeet LiteRT model, 5s/2s windowing), `NeuralPunctuationRestorer` (non-generative Punct casing/punctuation), `TensorNpuDispatch` (Tensor G5 `SDK_INT >= 37` gate + SDK 36 fallback), `DictationPrivacyGate`, `DictationLifecycle`, `DictationAudioCapture`, `OfflineDictationCoordinator` |
 | `app/.../twin/` | AI legacy twin: store, cipher, vault, learning filter; `capsule/`, `consent/`, `deadman/`, `export/`, `journal/`, `memory/` |
 | `app/.../*Activity.kt` | Screens: Main, Journal, Twin*, DeadMan, SnippetVault, ClipboardHistory, ConversationCapture |
 | `app/.../*Tab.kt`, `MainScreenComponents.kt` | The companion app's tabs (`PlaygroundTab`, `ShortcutsTab`, `ExportTab` = Style Hub and settings, `SetupTab`) and their shared rows and cards; `MainActivity.kt` only hosts them |
