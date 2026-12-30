@@ -43,8 +43,12 @@ def require_packages(output,expected):
         raise GateError("unexpected installed package set")
 
 def require_install(output):
-    if output.strip().splitlines() not in (["Success"],["Performing Streamed Install","Success"],["Performing Push Install","Success"]):
-        raise GateError("unexpected install result")
+    lines=output.strip().splitlines()
+    if lines not in (["Success"],["Performing Streamed Install","Success"],["Performing Push Install","Success"]):
+        known={"Success":"success","Performing Streamed Install":"streamed","Performing Push Install":"push","Performing Incremental Install":"incremental"}
+        # Fixed categories only: no raw paths, package-manager logs or output.
+        categories=",".join(known.get(line,"failure" if line.startswith("Failure") else "other") for line in lines[:10])
+        raise GateError(f"unexpected install result: count={len(lines)} categories={categories}")
 
 def require_manifest(d):
     expected={"schema_version":1,"repository":"Daddymean/Agentickeyboard","commit":REVISION,"built_sha":REVISION,
@@ -99,7 +103,9 @@ class Lab:
         self.packages(set())
     def install(self,apk,pkg,digest):
         if sha(apk)!=digest: raise GateError("APK digest mismatch before install")
-        require_install(self.device("install",str(apk),timeout=120))
+        # Fixture signing may produce a v4 .idsig next to the APK. Do not allow
+        # adb to choose incremental loading; verify fully installed bytes.
+        require_install(self.device("install","--no-incremental",str(apk),timeout=120))
         path=self.device("shell","pm","path",pkg).strip()
         if not re.fullmatch(r"package:/data/app/[a-zA-Z0-9_~=./-]+/base\.apk",path):
             raise GateError("unexpected installed APK path")
