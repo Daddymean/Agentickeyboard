@@ -338,6 +338,38 @@ object SwipeToTypeEngine {
         return decoded.wordAt((decoded.best and 0xffffffffL).toInt())
     }
 
+    /**
+     * Context- and inflection-aware glide matches: runs the fast geometric decoder
+     * first, then blends gesture turning-point corners and offline bigram priors
+     * via [predictor]. Returns `emptyList()` in sensitive or terminal editors.
+     */
+    fun getContextualSwipeMatches(
+        rawPath: List<SwipePoint>,
+        userVocabulary: List<String> = emptyList(),
+        previousWord: String? = null,
+        predictor: OfflineNextWordPredictor = OfflineNextWordPredictor.shared,
+        gate: OfflineNextWordPredictor.EditorGate = OfflineNextWordPredictor.DEFAULT_PROSE_GATE
+    ): List<String> {
+        if (gate.isSensitive()) return emptyList()
+        val base = getSwipeWordMatches(rawPath, userVocabulary)
+        if (base.isEmpty()) return emptyList()
+        return predictor.rescoreGlideCandidates(
+            rawPath = rawPath,
+            baseCandidates = base,
+            previousWord = previousWord,
+            gate = gate
+        )
+    }
+
+    /** Best word from [getContextualSwipeMatches], or `null` when blocked or unmatched. */
+    fun getBestContextualSwipeWord(
+        rawPath: List<SwipePoint>,
+        userVocabulary: List<String> = emptyList(),
+        previousWord: String? = null,
+        predictor: OfflineNextWordPredictor = OfflineNextWordPredictor.shared,
+        gate: OfflineNextWordPredictor.EditorGate = OfflineNextWordPredictor.DEFAULT_PROSE_GATE
+    ): String? = getContextualSwipeMatches(rawPath, userVocabulary, previousWord, predictor, gate).firstOrNull()
+
     private fun distance(x1: Float, y1: Float, x2: Float, y2: Float): Float {
         val dx = x1 - x2
         val dy = y1 - y2

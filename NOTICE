@@ -9,6 +9,8 @@ components).
 wmkeyboard
 ----------
 https://github.com/wasi-master/wmkeyboard
+Pinned commit: 27134bd877074e843522bd6e678c75bf05fda596
+License: MIT License
 
 Adapted in EditorPrivacy and AgenticKeyboardService: treating a comma-separated
 EditorInfo.privateImeOptions token that ends in noPersonalizedLearning as the
@@ -22,6 +24,12 @@ util/EditorPrivacy.kt): treating a TYPE_NULL editor as a terminal, and sending a
 modifier as real key events around the key (modifier down, key down, key up,
 modifier up). This is a clean re-implementation of those small ideas, not a copy
 of its files.
+
+Adapted in OfflineNextWordPredictor.kt and SwipeToTypeEngine.kt: clean-room
+Kotlin/JVM sentence-opener and bigram next-word prediction plus gesture
+turning-point (inflection corner) and bigram-prior glide shortlist rescoring,
+gated by EditorPrivacy and learningPaused. Strictly excludes any futo-swipe
+weights, dictionaries, or code.
 
 MIT License
 
