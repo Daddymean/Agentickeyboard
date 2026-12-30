@@ -51,9 +51,35 @@
 - `maven-central.storage-download.googleapis.com` returns `HTTP 403` (`Forbidden by Agent Access Policy`).
 - Exact base SHA `9a5056fb5517d21227cf03635083866f69a5800d` is confirmed green on GitHub Actions (`android-build.yml`, run `52171571967`). No test `@Config` annotations were modified.
 
+## Wave 2B — P1 Android (Agentickeyboard: Single-Engine Parakeet Dictation + Punct + Tensor G5 Dispatch)
+
+### Atomic Commit (`roadmap/cross-project-dec29`)
+- **`03e9a333e1c701755cf3537f2e2056dcda40a847`** — `feat(dictation): add single-engine Parakeet LiteRT NPU dictation and Punct restorer`
+  - Upstreams:
+    - `https://github.com/getdictus/dictus-android` @ `991a2c60f6db7fcf39c83eda9df1f6d9c170858c` (`MIT`; strictly `core/`, `service/`, `asr/ParakeetWindows.kt` — zero `whisper/`).
+    - `https://github.com/ultrapg/OpenFlow` @ `e5a8b3e53c2766a66c6c783e17470693965f8368` (`Apache-2.0`; Tensor G5 `SDK_INT >= 37` gate with Android 16 SDK 36 fallback, non-generative Punct punctuation/casing restorer — zero Qualcomm QNN/Hexagon, `ai.desertant:*`, ONNX Runtime, or Whisper).
+  - Google Maven deps (`implementation` under Kotlin `2.4.21`): `com.google.ai.edge.litert:litert:2.4.2`, `com.google.ai.edge.litert:litert-npu-runtime-google-tensor:2.4.2` alongside existing `litertlm-android:0.19.1`; R8 keep rules added in `app/proguard-rules.pro`.
+  - Guardrails enforced: `EditorPrivacy.isSensitiveEditor`, `privateImeOptions` `nm`/`noMicrophoneKey`, call guard, permission check, staged model check, zeroed PCM buffers, `SafeLog`-only logging, zero new Android permissions (`RECORD_AUDIO` stays declared once and requested only in `JournalActivity`), zero telemetry, `TwinCloudIsolationTest` intact.
+  - Settings default: `KEY_OFFLINE_DICTATION_ENABLED = false` until Parakeet weights are staged; `KEY_DICTATION_PUNCTUATION_ENABLED = true`.
+  - Recorded in `NOTICE`, `docs/DECISIONS.md`, and `docs/REPO_MAP.md`.
+
+### Verification Log (Wave 2B)
+
+| UTC Timestamp | Command | Exit Code | Result Summary |
+| --- | --- | --- | --- |
+| `2026-12-30T02:53:19Z`–`02:53:31Z` | `python3 -m unittest discover -s tools/tests -v` | `0` | `Ran 41 tests in 11.425s` — `OK` |
+| `2026-12-30T02:53:04Z`–`02:58:18Z` | `CLOUD_GRADLE_ATTEMPTS=5 bash tools/cloud-gradle.sh --no-daemon assembleDebug` + `unzip -l app/build/outputs/apk/debug/app-debug.apk \| rg 'libLiteRt\|liblitert'` | `0` | `BUILD SUCCESSFUL in 5m 13s` (`:app`, `:core`, `:context-app`, `:callscreen`; 141 actionable tasks); APK packages `libLiteRt.so`, `libLiteRtCompilerPlugin_google_tensor.so`, `libLiteRtDispatch_GoogleTensor.so`, `liblitert_jni.so`, `liblitertlm_jni.so` |
+| `2026-12-30T02:58:24Z`–`03:00:28Z` | Targeted `:app:testDebugUnitTest` (`dictation.*`, `LiteRtWrappersTest`, `TwinCloudIsolationTest`, `JournalManifestGuardTest`, `SafeLogGuardTest`, `EditorPrivacyTest`, `EditorPrivacyTerminalTest`) + `:callscreen:testDebugUnitTest` | `1` | `33/34` passed; `1` comment false-positive in `DictationPrivacyAndLifecycleTest` (matched exclusion comment in `TensorNpuDispatch.kt`) — fixed by stripping comments before scanning |
+| `2026-12-30T03:00:50Z`–`03:01:17Z` | Re-run targeted `:app:testDebugUnitTest` + `:callscreen:testDebugUnitTest` | `0` | `BUILD SUCCESSFUL in 26s`; `:app` `34/34` (`DictationPrivacyAndLifecycleTest` `4/4`, `ParakeetAndPunctuationTest` `3/3`, `LiteRtWrappersTest` `3/3`, `JournalManifestGuardTest` `3/3`, `TwinCloudIsolationTest` `4/4`, `EditorPrivacyTerminalTest` `7/7`, `EditorPrivacyTest` `7/7`, `SafeLogGuardTest` `3/3`), `:callscreen` `10/10` (`0 skipped, 0 failures, 0 errors`) |
+
+*(Deferred per user confirmation `1`: full Robolectric SDK 34/35 test classes blocked by external Maven Central HTTP 429 in this VM; run on CI or after quota window.)*
+
 ## Windows-Host Verification Checklist (Decision 4)
 
 - [ ] Physical Pixel 10 Pro ADB / ARTEMIS live smoke runs (Wave 1 scripts; `.aktb` backup/restore, offline dictation).
-- [ ] Physical Pixel 10 Pro on-device Parakeet LiteRT NPU dictation & optional Punct punctuation checks (Wave 2).
+- [ ] Physical Pixel 10 Pro on-device Parakeet LiteRT NPU dictation & optional Punct punctuation checks (Wave 2):
+  1. Stage single quantized `parakeet_tdt_0.6b_v3_int8.tflite` model (no Whisper weights) into app-private storage, enable `offline_dictation_enabled`, and verify `TensorNpuDispatch.resolveDispatch("laguna", Build.VERSION.SDK_INT)` selects SDK 36 non-precompiled JIT/AoT or GPU/CPU fallback (vs SDK 37+ precompiled).
+  2. Verify `DictationPrivacyGate` refuses microphone capture in password, incognito/`noPersonalizedLearning`, OTP, terminal (`com.termux` / `TYPE_NULL`), and `nm`/`noMicrophoneKey` fields, and verify zero disk persistence of raw PCM audio.
+  3. Verify `dictation_punctuation_enabled` preserves spoken word count while restoring punctuation and reconciling mid-sentence false periods.
 - [ ] Local Windows/ZFS Sovereign Soul (`pdfctx`) verification (Wave 4 blueprint).
 - [ ] Physical Waveshare ESP32-S3-Touch-AMOLED-2.06 bench checks (do not flash without explicit approval).
