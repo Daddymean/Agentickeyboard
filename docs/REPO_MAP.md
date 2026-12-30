@@ -23,6 +23,7 @@ Read at session start (with [DECISIONS.md](DECISIONS.md)) instead of exploring t
 | `tools/proof-of-thought/` | Off-device Proof of Thought receipt verifier: stdlib Python CLI, offline HTML/WebCrypto page, pinned Google attestation roots, trusted builds, golden vectors |
 | `tools/cloud-gradle.sh` | Local build/test in cloud sessions: installs the Android SDK on first use, then runs Gradle with retries. See [agent-environment.md](agent-environment.md) |
 | `tools/tests/`, `tools/build_manifest.py` | Artifact manifest tooling + tests (run first in CI) |
+| `tools/qa-keyboard/` | Isolated synthetic emulator IME test, native editor fixture and independent receipt guards; no ARTEMIS task or release |
 | `.github/workflows/` | `android-build.yml` (build, tests, lint, commit summary), `codeql.yml`, `supabase.yml` |
 | `docs/` | Feature design notes. Twin: `twin-handwriting.md`, `twin-owasp-llm-top10-2025.md`. Privacy: `cloud-redaction-guard.md` |
 | `ROADMAP.md` | Product roadmap |
