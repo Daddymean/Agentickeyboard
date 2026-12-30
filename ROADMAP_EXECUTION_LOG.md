@@ -74,9 +74,25 @@
 
 *(Deferred per user confirmation `1`: full Robolectric SDK 34/35 test classes blocked by external Maven Central HTTP 429 in this VM; run on CI or after quota window.)*
 
+## Wave 4B — P2 Offline Prediction & Contextual Glide Rescoring (`wasi-master/wmkeyboard`)
+
+- **Atomic Commit:**
+  - `977c33f94a1b77dbafe7b3bf18ce46e2fb66738f` — `feat(predict): add privacy-gated offline bigram prediction and glide rescoring`
+    - Upstream: `https://github.com/wasi-master/wmkeyboard` @ `27134bd877074e843522bd6e678c75bf05fda596` (`MIT`; strictly zero `futo-swipe` weights, dictionaries, or code copied).
+    - Added `app/.../util/OfflineNextWordPredictor.kt` (sentence openers, compact offline English bigrams, bounded LRU in-memory personal bigram transitions, and gesture turning-point inflection + bigram-prior glide shortlist rescoring) + non-breaking `SwipeToTypeEngine.getContextualSwipeMatches` / `getBestContextualSwipeWord` + `OfflineNextWordPredictorTest.kt`.
+    - Privacy & invariants: every call re-checks `EditorPrivacy.isSensitiveEditor` (password, OTP/card hints, `IME_FLAG_NO_PERSONALIZED_LEARNING`, `privateImeOptions` `noPersonalizedLearning`, `TYPE_NULL` / terminal packages), `observePair` honours `learningPaused` and token hygiene (pure alphabetic or contraction words only), legacy `SwipeToTypeEngine` equivalence stays intact, logging routes strictly through `SafeLog`, and `NOTICE`, `docs/DECISIONS.md`, and `docs/REPO_MAP.md` are updated.
+
+### Verification Log (Wave 4B)
+
+| UTC Timestamp | Command | Exit Code | Result Summary |
+| --- | --- | --- | --- |
+| `2026-12-30T18:38:04Z`–`18:38:14Z` | `python3 -m unittest discover -s tools/tests -v` | `0` | `Ran 41 tests in 10.161s` — `OK` |
+| `2026-12-30T18:39:51Z`–`18:40:58Z` | `CLOUD_GRADLE_ATTEMPTS=5 bash tools/cloud-gradle.sh --no-daemon assembleDebug :app:testDebugUnitTest --tests 'io.github.daddymean.agentickeyboard.util.OfflineNextWordPredictorTest' --tests 'io.github.daddymean.agentickeyboard.util.SwipeScoringEquivalenceTest' --tests 'io.github.daddymean.agentickeyboard.util.SwipeBestWordTest' --tests '*SafeLogGuardTest' --tests '*JournalManifestGuardTest' --tests '*TwinCloudIsolationTest' --tests '*PrivacyScrubGuardTest' --tests 'io.github.daddymean.agentickeyboard.dictation.*'` | `0` | `BUILD SUCCESSFUL in 1m 3s` (`154 actionable tasks`; `OfflineNextWordPredictorTest` `7/7`, `SwipeScoringEquivalenceTest`, `SwipeBestWordTest`, `SafeLogGuardTest`, `JournalManifestGuardTest`, `TwinCloudIsolationTest`, `PrivacyScrubGuardTest`, and `dictation.*` all green) |
+| `2026-12-30T18:42:28Z`–`18:46:44Z` | `CLOUD_GRADLE_ATTEMPTS=5 bash tools/cloud-gradle.sh --no-daemon :app:lintDebug` | `0` | `BUILD SUCCESSFUL in 4m 15s` (`68 actionable tasks`) |
+
 ## Windows-Host Verification Checklist (Decision 4)
 
-- [ ] Physical Pixel 10 Pro ADB / ARTEMIS live smoke runs (Wave 1 scripts; `.aktb` backup/restore, offline dictation).
+- [ ] Physical Pixel 10 Pro ADB / ARTEMIS live smoke runs (Wave 1 scripts; `.aktb` backup/restore, offline dictation, offline bigram/opener prediction & glide rescoring).
 - [ ] Physical Pixel 10 Pro on-device Parakeet LiteRT NPU dictation & optional Punct punctuation checks (Wave 2):
   1. Stage single quantized `parakeet_tdt_0.6b_v3_int8.tflite` model (no Whisper weights) into app-private storage, enable `offline_dictation_enabled`, and verify `TensorNpuDispatch.resolveDispatch("laguna", Build.VERSION.SDK_INT)` selects SDK 36 non-precompiled JIT/AoT or GPU/CPU fallback (vs SDK 37+ precompiled).
   2. Verify `DictationPrivacyGate` refuses microphone capture in password, incognito/`noPersonalizedLearning`, OTP, terminal (`com.termux` / `TYPE_NULL`), and `nm`/`noMicrophoneKey` fields, and verify zero disk persistence of raw PCM audio.
