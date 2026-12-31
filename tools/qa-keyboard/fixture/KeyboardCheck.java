@@ -18,7 +18,6 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /** No third-party test framework: real touchscreen events, separate editor-buffer oracle. */
 public final class KeyboardCheck extends Instrumentation {
-    private static final String KEYBOARD = "com.aistudio.agentickeyboard.vqkymt";
     private final List<String> stages = new ArrayList<>();
     private EditorActivity activity;
     private UiAutomation automation;
@@ -51,58 +50,69 @@ public final class KeyboardCheck extends Instrumentation {
         throw new AssertionError("editor assertion failed");
     }
 
-    private void collect(AccessibilityNodeInfo node, String label, List<Rect> hits) {
-        if (node == null) return;
-        CharSequence pkg = node.getPackageName(), value = node.getText();
-        if (node.isVisibleToUser() && node.isEnabled() && node.isClickable()
-                && KEYBOARD.contentEquals(pkg == null ? "" : pkg)
-                && label.contentEquals(value == null ? "" : value)) {
-            Rect bounds = new Rect();
+    private static final class PlatformNode implements KeyTree.Node {
+        private final AccessibilityNodeInfo node;
+        private final Rect bounds = new Rect();
+
+        PlatformNode(AccessibilityNodeInfo node) {
+            this.node = node;
             node.getBoundsInScreen(bounds);
-            if (!bounds.isEmpty() && bounds.left >= 0 && bounds.top >= 0
-                    && bounds.right <= 4096 && bounds.bottom <= 4096) {
-                hits.add(bounds);
-            }
         }
-        for (int i = 0; i < node.getChildCount(); i++) {
-            collect(node.getChild(i), label, hits);
+
+        @Override public boolean visible() { return node.isVisibleToUser(); }
+        @Override public boolean enabled() { return node.isEnabled(); }
+        @Override public boolean clickable() { return node.isClickable(); }
+        @Override public CharSequence pkg() { return node.getPackageName(); }
+        @Override public CharSequence cls() { return node.getClassName(); }
+        @Override public CharSequence text() { return node.getText(); }
+        @Override public CharSequence desc() { return node.getContentDescription(); }
+        @Override public int left() { return bounds.left; }
+        @Override public int top() { return bounds.top; }
+        @Override public int right() { return bounds.right; }
+        @Override public int bottom() { return bounds.bottom; }
+        @Override public int childCount() { return node.getChildCount(); }
+        @Override public KeyTree.Node child(int index) {
+            AccessibilityNodeInfo c = node.getChild(index);
+            return c == null ? null : new PlatformNode(c);
         }
     }
 
-    private Rect key(String label) {
+    private KeyTree.Bounds key(String label) {
         final long until = SystemClock.elapsedRealtime() + 8000;
         do {
-            List<Rect> hits = new ArrayList<>();
-            int imeWindows = 0, roots = 0;
+            List<KeyTree.Node> roots = new ArrayList<>();
+            int imeWindows = 0;
             for (AccessibilityWindowInfo window : automation.getWindows()) {
                 if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
                     imeWindows++;
                     AccessibilityNodeInfo root = window.getRoot();
-                    if (root != null) roots++;
-                    collect(root, label, hits);
+                    if (root != null) roots.add(new PlatformNode(root));
                 }
             }
-            if (hits.size() == 1 && text() != null) { detail = "unknown"; return hits.get(0); }
-            detail = imeWindows == 0 ? "ime_window_missing" : roots == 0 ? "ime_root_missing"
-                    : hits.isEmpty() ? "key_not_accessible" : hits.size() > 1 ? "key_ambiguous"
-                    : "editor_focus_missing";
+            KeyTree.Lookup lookup = KeyTree.find(roots, label);
+            boolean focused = text() != null;
+            if (lookup.hits.size() == 1 && focused) {
+                detail = "unknown";
+                return lookup.hits.get(0);
+            }
+            detail = lookup.detail(imeWindows, roots.size(), focused);
             SystemClock.sleep(120);
         } while (SystemClock.elapsedRealtime() < until);
         throw new AssertionError("unique key unavailable");
     }
 
     private void tap(String label) {
-        Rect r = key(label);
+        KeyTree.Bounds r = key(label);
         long time = SystemClock.uptimeMillis();
         MotionEvent down = MotionEvent.obtain(time, time, MotionEvent.ACTION_DOWN,
-                r.exactCenterX(), r.exactCenterY(), 0);
+                r.centerX(), r.centerY(), 0);
         down.setSource(InputDevice.SOURCE_TOUCHSCREEN);
         try {
             if (!automation.injectInputEvent(down, true)) throw new AssertionError("tap down failed");
         } finally { down.recycle(); }
         SystemClock.sleep(45);
         MotionEvent up = MotionEvent.obtain(time, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP,
-                r.exactCenterX(), r.exactCenterY(), 0);
+                r.centerX(), r.centerY(), 0);
         up.setSource(InputDevice.SOURCE_TOUCHSCREEN);
         try {
             if (!automation.injectInputEvent(up, true)) throw new AssertionError("tap up failed");
@@ -116,6 +126,7 @@ public final class KeyboardCheck extends Instrumentation {
             stage = "launch";
             automation = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
             AccessibilityServiceInfo info = automation.getServiceInfo();
+            if (info == null) throw new AssertionError("automation service info unavailable");
             info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
             automation.setServiceInfo(info);
             Intent intent = new Intent(getTargetContext(), EditorActivity.class);

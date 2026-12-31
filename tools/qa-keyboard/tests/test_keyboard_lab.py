@@ -39,11 +39,128 @@ class Gates(unittest.TestCase):
             self.assertEqual(call.call_count,4)
 
     def test_fixture_start_failure_reports_only_fixed_detail(self):
-        out="INSTRUMENTATION_RESULT: qa_stage=ime_ready\nINSTRUMENTATION_RESULT: qa_failure=AssertionError\nINSTRUMENTATION_RESULT: qa_detail=ime_window_missing\nINSTRUMENTATION_CODE: 0\n"
-        with self.assertRaisesRegex(q.GateError,'stage=ime_ready type=AssertionError detail=ime_window_missing'):
-            q.parse_instrumentation(out)
+        for allowed in ("ime_window_missing","ime_root_missing","ime_tree_empty","key_text_unclickable","key_desc_only","key_not_accessible","key_ambiguous"):
+            out=f"INSTRUMENTATION_RESULT: qa_stage=ime_ready\nINSTRUMENTATION_RESULT: qa_failure=AssertionError\nINSTRUMENTATION_RESULT: qa_detail={allowed}\nINSTRUMENTATION_CODE: 0\n"
+            with self.assertRaisesRegex(q.GateError,f"stage=ime_ready type=AssertionError detail={allowed}"):
+                q.parse_instrumentation(out)
+        leaked="INSTRUMENTATION_RESULT: qa_stage=ime_ready\nINSTRUMENTATION_RESULT: qa_failure=AssertionError\nINSTRUMENTATION_RESULT: qa_detail=private editor content\nINSTRUMENTATION_CODE: 0\n"
         with self.assertRaisesRegex(q.GateError,'detail=unknown'):
-            q.parse_instrumentation(out.replace("ime_window_missing","private editor content"))
+            q.parse_instrumentation(leaked)
+
+    def test_compose_key_tree_selector_and_structural_diagnostics(self):
+        import subprocess, tempfile
+        fixture_dir=Path(__file__).resolve().parents[1]/"fixture"
+        key_tree=fixture_dir/"KeyTree.java"
+        self.assertTrue(key_tree.is_file(),"KeyTree.java must exist in fixture/")
+        harness="""package com.ghost.keyboardlab.synthetic;
+import java.util.*;
+public final class KeyTreeHarness {
+    static final class FakeNode implements KeyTree.Node {
+        boolean visible = true, enabled = true, clickable = false;
+        String pkg = KeyTree.KEYBOARD, cls = "android.view.View", text = null, desc = null;
+        int l = 0, t = 500, r = 320, b = 800;
+        final List<FakeNode> kids = new ArrayList<>();
+        FakeNode add(FakeNode c) { kids.add(c); return this; }
+        public boolean visible() { return visible; }
+        public boolean enabled() { return enabled; }
+        public boolean clickable() { return clickable; }
+        public CharSequence pkg() { return pkg; }
+        public CharSequence cls() { return cls; }
+        public CharSequence text() { return text; }
+        public CharSequence desc() { return desc; }
+        public int left() { return l; }
+        public int top() { return t; }
+        public int right() { return r; }
+        public int bottom() { return b; }
+        public int childCount() { return kids.size(); }
+        public KeyTree.Node child(int i) { return kids.get(i); }
+    }
+    static FakeNode composeKey(String label, int l, int t, int r, int b) {
+        FakeNode box = new FakeNode();
+        box.clickable = true; box.cls = "android.widget.Button";
+        box.l = l; box.t = t; box.r = r; box.b = b;
+        FakeNode txt = new FakeNode();
+        txt.cls = "android.widget.TextView"; txt.text = label;
+        txt.l = l + 6; txt.t = t + 10; txt.r = r - 6; txt.b = b - 10;
+        return box.add(txt);
+    }
+    static FakeNode suggestionChip(String label, int l, int t, int r, int b) {
+        FakeNode chip = new FakeNode();
+        chip.clickable = true; chip.cls = "android.view.View";
+        chip.l = l; chip.t = t; chip.r = r; chip.b = b;
+        FakeNode txt = new FakeNode();
+        txt.cls = "android.widget.TextView"; txt.text = label;
+        return chip.add(txt);
+    }
+    static void check(boolean cond, String msg) {
+        if (!cond) throw new AssertionError(msg);
+    }
+    public static void main(String[] args) {
+        // 1. Compose KeyButton: clickable Button parent + unclickable child Text -> parent bounds.
+        FakeNode root = new FakeNode();
+        root.add(composeKey("e", 64, 600, 92, 644));
+        root.add(composeKey("Space", 110, 700, 210, 744));
+        root.add(composeKey("\\u232b", 280, 650, 318, 694));
+        KeyTree.Lookup gotE = KeyTree.find(Collections.singletonList(root), "e");
+        check(gotE.hits.size() == 1, "expected 1 hit for e, got " + gotE.hits.size());
+        KeyTree.Bounds be = gotE.hits.get(0);
+        check(be.left == 64 && be.top == 600 && be.right == 92 && be.bottom == 644, "expected parent bounds");
+        check(be.centerX() == 78.0f && be.centerY() == 622.0f, "unexpected center");
+        check("unknown".equals(gotE.detail(1, 1, true)), "expected unknown detail on success");
+        check("editor_focus_missing".equals(gotE.detail(1, 1, false)), "expected editor_focus_missing");
+
+        // 2. Predictive suggestion chip ("android.view.View") with same text "a" must not collide.
+        FakeNode withChip = new FakeNode();
+        withChip.add(suggestionChip("a", 120, 520, 156, 548));
+        withChip.add(composeKey("a", 18, 650, 46, 694));
+        KeyTree.Lookup gotA = KeyTree.find(Collections.singletonList(withChip), "a");
+        check(gotA.hits.size() == 1, "chip caused ambiguity: " + gotA.hits.size());
+        check(gotA.hits.get(0).left == 18 && gotA.hits.get(0).top == 650, "picked chip instead of key");
+
+        // 3. Direct-text Button remains supported without double counting.
+        FakeNode directRoot = new FakeNode();
+        FakeNode directBtn = new FakeNode();
+        directBtn.clickable = true; directBtn.cls = "android.widget.Button"; directBtn.text = "Space";
+        directBtn.l = 110; directBtn.t = 700; directBtn.r = 210; directBtn.b = 744;
+        directRoot.add(directBtn);
+        KeyTree.Lookup gotDirect = KeyTree.find(Collections.singletonList(directRoot), "Space");
+        check(gotDirect.hits.size() == 1, "direct button mismatch");
+
+        // 4. Multi-child Button, wrong package, and invalid bounds are rejected.
+        FakeNode rejected = new FakeNode();
+        FakeNode multi = composeKey("e", 10, 600, 40, 644);
+        FakeNode icon = new FakeNode(); icon.text = "*"; multi.add(icon);
+        rejected.add(multi);
+        FakeNode otherPkg = composeKey("e", 50, 600, 80, 644);
+        otherPkg.pkg = "com.other.ime"; otherPkg.kids.get(0).pkg = "com.other.ime";
+        rejected.add(otherPkg);
+        FakeNode offscreen = composeKey("e", 64, 600, 4097, 644);
+        rejected.add(offscreen);
+        KeyTree.Lookup gotRej = KeyTree.find(Collections.singletonList(rejected), "e");
+        check(gotRej.hits.isEmpty(), "invalid candidates must not match");
+
+        // 5. Allowlisted structural diagnostics distinguish failure modes.
+        FakeNode emptyDecor = new FakeNode();
+        emptyDecor.pkg = "android";
+        check("ime_tree_empty".equals(KeyTree.find(Collections.singletonList(emptyDecor), "e").detail(1, 1, true)), "expected ime_tree_empty");
+        check("key_text_unclickable".equals(KeyTree.find(Collections.singletonList(withChip), "a").detail(1, 1, true)) == false, "a matched key");
+        FakeNode chipOnly = new FakeNode().add(suggestionChip("e", 120, 520, 156, 548));
+        check("key_text_unclickable".equals(KeyTree.find(Collections.singletonList(chipOnly), "e").detail(1, 1, true)), "expected key_text_unclickable");
+        FakeNode descOnly = new FakeNode();
+        FakeNode iconBtn = new FakeNode();
+        iconBtn.clickable = true; iconBtn.cls = "android.widget.Button"; iconBtn.desc = "e";
+        descOnly.add(iconBtn);
+        check("key_desc_only".equals(KeyTree.find(Collections.singletonList(descOnly), "e").detail(1, 1, true)), "expected key_desc_only");
+        check("key_not_accessible".equals(KeyTree.find(Collections.singletonList(root), "z").detail(1, 1, true)), "expected key_not_accessible");
+        FakeNode dup = new FakeNode().add(composeKey("e", 10, 600, 38, 644)).add(composeKey("e", 64, 600, 92, 644));
+        check("key_ambiguous".equals(KeyTree.find(Collections.singletonList(dup), "e").detail(1, 1, true)), "expected key_ambiguous");
+    }
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            t=Path(tmp); src=t/"KeyTreeHarness.java"; src.write_text(harness)
+            subprocess.run(["javac","-Xlint:-options","-source","8","-target","8","-d",str(t),str(key_tree),str(src)],check=True)
+            subprocess.run(["java","-cp",str(t),"com.ghost.keyboardlab.synthetic.KeyTreeHarness"],check=True)
 
     def test_receipt_fail_closed(self):
         exact="INSTRUMENTATION_RESULT: qa_stage=complete\nINSTRUMENTATION_RESULT: qa_assertions="+",".join(q.ASSERTIONS)+"\nINSTRUMENTATION_CODE: -1\n"

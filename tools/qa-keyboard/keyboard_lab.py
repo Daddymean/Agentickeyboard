@@ -24,7 +24,8 @@ SERIAL="emulator-5554"
 AVD="keyboard-lab"
 ASSERTIONS=("editor_ready","exact_typing","not_corrected_early","space_autocorrect","not_undone_early","backspace_undo")
 STAGES={"start","launch","editor_ready","ime_ready","type","before_space","space","before_undo","undo","complete"}
-DETAILS={"unknown","editor_focus_missing","editor_buffer_mismatch","ime_window_missing","ime_root_missing","key_not_accessible","key_ambiguous"}
+DETAILS={"unknown","editor_focus_missing","editor_buffer_mismatch","ime_window_missing","ime_root_missing",
+         "ime_tree_empty","key_text_unclickable","key_desc_only","key_not_accessible","key_ambiguous"}
 
 class GateError(RuntimeError):
     pass

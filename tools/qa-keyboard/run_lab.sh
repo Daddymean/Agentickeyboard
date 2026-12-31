@@ -14,8 +14,9 @@ for ((i=0;i<90;i++)); do
   kill -0 "$pid" 2>/dev/null || { echo 'Emulator exited before boot'; exit 1; }
   if [[ "$("$adb" devices | awk 'NR>1 && NF {print $1,$2}')" == 'emulator-5554 device' ]] && [[ "$(timeout 5 "$adb" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then
     "$adb" -s emulator-5554 shell wm dismiss-keyguard >/dev/null
-    "$QA_PYTHON" tools/qa-keyboard/keyboard_lab.py --archive "$QA_ARCHIVE" --apk "$QA_APK" --fixture "$QA_FIXTURE" --adb "$adb"
-    exit 0
+    status=0
+    "$QA_PYTHON" tools/qa-keyboard/keyboard_lab.py --archive "$QA_ARCHIVE" --apk "$QA_APK" --fixture "$QA_FIXTURE" --adb "$adb" || status=$?
+    exit "$status"
   fi
   sleep 2
 done
