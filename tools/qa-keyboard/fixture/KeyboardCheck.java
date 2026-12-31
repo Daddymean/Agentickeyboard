@@ -23,6 +23,7 @@ public final class KeyboardCheck extends Instrumentation {
     private EditorActivity activity;
     private UiAutomation automation;
     private String stage = "start";
+    private String detail = "unknown";
 
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
@@ -43,7 +44,8 @@ public final class KeyboardCheck extends Instrumentation {
         final long until = SystemClock.elapsedRealtime() + 5000;
         do {
             String actual = text();
-            if (expected.equals(actual)) return actual;
+            if (expected.equals(actual)) { detail = "unknown"; return actual; }
+            detail = actual == null ? "editor_focus_missing" : "editor_buffer_mismatch";
             SystemClock.sleep(80);
         } while (SystemClock.elapsedRealtime() < until);
         throw new AssertionError("editor assertion failed");
@@ -71,12 +73,19 @@ public final class KeyboardCheck extends Instrumentation {
         final long until = SystemClock.elapsedRealtime() + 8000;
         do {
             List<Rect> hits = new ArrayList<>();
+            int imeWindows = 0, roots = 0;
             for (AccessibilityWindowInfo window : automation.getWindows()) {
                 if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
-                    collect(window.getRoot(), label, hits);
+                    imeWindows++;
+                    AccessibilityNodeInfo root = window.getRoot();
+                    if (root != null) roots++;
+                    collect(root, label, hits);
                 }
             }
-            if (hits.size() == 1 && text() != null) return hits.get(0);
+            if (hits.size() == 1 && text() != null) { detail = "unknown"; return hits.get(0); }
+            detail = imeWindows == 0 ? "ime_window_missing" : roots == 0 ? "ime_root_missing"
+                    : hits.isEmpty() ? "key_not_accessible" : hits.size() > 1 ? "key_ambiguous"
+                    : "editor_focus_missing";
             SystemClock.sleep(120);
         } while (SystemClock.elapsedRealtime() < until);
         throw new AssertionError("unique key unavailable");
@@ -112,7 +121,9 @@ public final class KeyboardCheck extends Instrumentation {
             Intent intent = new Intent(getTargetContext(), EditorActivity.class);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             activity = (EditorActivity) startActivitySync(intent);
+            stage = "editor_ready";
             awaitText("x ");
+            stage = "ime_ready";
             key("e"); // confirm the actual installed IME is visible before typing
             stages.add("editor_ready");
             String prefix = "x ";
@@ -146,6 +157,7 @@ public final class KeyboardCheck extends Instrumentation {
         } catch (Throwable e) {
             // Never return user/screen/editor text, stack traces or exception messages.
             result.putString("qa_failure", e.getClass().getSimpleName());
+            result.putString("qa_detail", detail);
         } finally {
             result.putString("qa_stage", stage);
             result.putString("qa_assertions", String.join(",", stages));

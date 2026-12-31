@@ -27,6 +27,24 @@ class Gates(unittest.TestCase):
         with self.assertRaisesRegex(q.GateError,'incremental,other,success'):
             q.require_install('Performing Incremental Install\nprivate path output\nSuccess')
 
+    def test_prepare_soft_ime_only_with_selected_identity(self):
+        lab=q.Lab('/unused')
+        with patch.object(lab,'device',side_effect=[q.IME,'enabled','selected',q.IME,'','1']) as call:
+            lab.choose_ime()
+        self.assertIn(('shell','settings','put','secure','show_ime_with_hard_keyboard','1'),[c.args for c in call.call_args_list])
+        with patch.object(lab,'device',side_effect=[q.IME,'enabled','selected',q.IME,'','0']):
+            with self.assertRaises(q.GateError): lab.choose_ime()
+        with patch.object(lab,'device',side_effect=[q.IME,'enabled','selected','other']) as call:
+            with self.assertRaises(q.GateError): lab.choose_ime()
+            self.assertEqual(call.call_count,4)
+
+    def test_fixture_start_failure_reports_only_fixed_detail(self):
+        out="INSTRUMENTATION_RESULT: qa_stage=ime_ready\nINSTRUMENTATION_RESULT: qa_failure=AssertionError\nINSTRUMENTATION_RESULT: qa_detail=ime_window_missing\nINSTRUMENTATION_CODE: 0\n"
+        with self.assertRaisesRegex(q.GateError,'stage=ime_ready type=AssertionError detail=ime_window_missing'):
+            q.parse_instrumentation(out)
+        with self.assertRaisesRegex(q.GateError,'detail=unknown'):
+            q.parse_instrumentation(out.replace("ime_window_missing","private editor content"))
+
     def test_receipt_fail_closed(self):
         exact="INSTRUMENTATION_RESULT: qa_stage=complete\nINSTRUMENTATION_RESULT: qa_assertions="+",".join(q.ASSERTIONS)+"\nINSTRUMENTATION_CODE: -1\n"
         self.assertEqual(q.parse_instrumentation(exact),list(q.ASSERTIONS))

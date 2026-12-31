@@ -23,7 +23,8 @@ IME=KEYBOARD+"/io.github.daddymean.agentickeyboard.service.AgenticKeyboardServic
 SERIAL="emulator-5554"
 AVD="keyboard-lab"
 ASSERTIONS=("editor_ready","exact_typing","not_corrected_early","space_autocorrect","not_undone_early","backspace_undo")
-STAGES={"start","launch","type","before_space","space","before_undo","undo","complete"}
+STAGES={"start","launch","editor_ready","ime_ready","type","before_space","space","before_undo","undo","complete"}
+DETAILS={"unknown","editor_focus_missing","editor_buffer_mismatch","ime_window_missing","ime_root_missing","key_not_accessible","key_ambiguous"}
 
 class GateError(RuntimeError):
     pass
@@ -75,11 +76,13 @@ def parse_instrumentation(output):
     assertions=re.findall(r"^INSTRUMENTATION_RESULT: qa_assertions=([^\r\n]*)$",output,re.M)
     codes=re.findall(r"^INSTRUMENTATION_CODE: (-?\d+)\s*$",output,re.M)
     failures=re.findall(r"^INSTRUMENTATION_RESULT: qa_failure=([^\r\n]*)$",output,re.M)
-    if stages!=["complete"] or assertions!=[",".join(ASSERTIONS)] or codes!=["-1"] or failures:
+    details=re.findall(r"^INSTRUMENTATION_RESULT: qa_detail=([^\r\n]*)$",output,re.M)
+    if stages!=["complete"] or assertions!=[",".join(ASSERTIONS)] or codes!=["-1"] or failures or details:
         stage=stages[0] if len(stages)==1 and stages[0] in STAGES else "unknown"
         failure=failures[0] if len(failures)==1 and re.fullmatch(r"[A-Za-z_]{1,60}",failures[0]) else "unknown"
         # Only fixed stage and a bounded exception type, never editor or raw stdout.
-        raise GateError("instrumentation failed: stage="+stage+" type="+failure)
+        detail=details[0] if len(details)==1 and details[0] in DETAILS else "unknown"
+        raise GateError("instrumentation failed: stage="+stage+" type="+failure+" detail="+detail)
     return list(ASSERTIONS)
 
 class Lab:
@@ -118,6 +121,11 @@ class Lab:
         self.device("shell","ime","set",IME)
         actual=self.device("shell","settings","get","secure","default_input_method").strip()
         if actual!=IME: raise GateError("exact IME is not selected")
+        # The emulator may advertise a hardware keyboard; require the soft IME
+        # to be allowed to show in this disposable device only.
+        self.device("shell","settings","put","secure","show_ime_with_hard_keyboard","1")
+        if self.device("shell","settings","get","secure","show_ime_with_hard_keyboard").strip()!="1":
+            raise GateError("emulator soft keyboard preference not set")
     def run_test(self):
         return parse_instrumentation(self.device("shell","am","instrument","-w","-r",FIXTURE+"/.KeyboardCheck",timeout=180))
 
