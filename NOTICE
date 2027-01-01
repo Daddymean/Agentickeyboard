@@ -1,3 +1,35 @@
+Agentickeyboard
+Copyright 2026-2027 Keith Birnbaum
+
+Licensed under the Apache License, Version 2.0.
+
+Additional third-party notices
+------------------------------
+The third-party material listed here and in the preserved notices below retains
+its own license.
+
+- SCOWL 2020.12.07 word lists: Copyright Kevin Atkinson and other contributors.
+  The full notices are in app/src/main/assets/third_party/SCOWL-Copyright.txt.
+- Moral Foundations Questionnaire-2: Atari et al. (2023), JPSP 125(5),
+  1157-1188, doi:10.1037/pspp0000470, https://osf.io/srtxn/.
+  CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Included in
+  app/src/main/assets/twin/instruments.json and app/src/test/resources/twin/.
+  No endorsement by the authors is implied.
+- LiteRT-LM: Copyright The LiteRT-LM Authors, Apache License 2.0.
+  See third_party/litertlm/NOTICE.
+- SQLCipher for Android (Community Edition): Copyright (c) 2008-2023,
+  ZETETIC LLC, BSD-3-Clause. See third_party/sqlcipher/NOTICE and
+  app/src/main/assets/third_party/SQLCipher-LICENSE.txt.
+- Gradle Wrapper: Copyright 2015 the original authors, Apache License 2.0.
+
+The following bundled items are excluded from this project's Apache-2.0 grant:
+- app/src/main/res/raw/wordlist.txt, whose word order matches
+  google-10000-english; see docs/third-party-word-lists.md.
+- The Experiences in Close Relationships - Relationship Structures
+  questionnaire (Fraley et al., 2011), in
+  app/src/main/assets/twin/instruments.json, which its authors make free for
+  non-commercial use; commercial use requires their permission.
+
 Agentickeyboard third-party notices
 ===================================
 
