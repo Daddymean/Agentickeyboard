@@ -1,0 +1,41 @@
+name: Isolated keyboard privacy regression green (temporary)
+on:
+  push:
+    branches: [frank/privacy-original-variants-green-20270101]
+permissions:
+  contents: read
+jobs:
+  privacy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Run project unit tests and lint
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 testDebugUnitTest lintDebug
+      - name: Emit bounded synthetic test counts
+        if: always()
+        shell: python
+        run: |
+          import glob, xml.etree.ElementTree as E
+          paths=glob.glob('*/build/test-results/testDebugUnitTest/TEST-*.xml')
+          print('reports=',len(paths))
+          counts={k:0 for k in ('tests','failures','errors','skipped')}
+          for path in sorted(paths):
+              r=E.parse(path).getroot()
+              stats={k:int(r.attrib.get(k,0)) for k in counts}
+              for k,v in stats.items(): counts[k]+=v
+              if any(s in r.attrib.get('name','') for s in ('EditorPrivacy','TwinPrivacyFilter')) or stats['failures'] or stats['errors']:
+                  print(r.attrib.get('name'),stats)
+              for case in r.findall('testcase'):
+                  if case.find('failure') is not None or case.find('error') is not None:
+                      print('failed:',case.attrib.get('name'))
+          print('total:',counts)
