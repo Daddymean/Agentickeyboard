@@ -1,0 +1,426 @@
+{
+  "schema": "privacy-golden-vectors/v1",
+  "description": "Shared golden vectors for Agentickeyboard EditorPrivacy and Alterego SensitiveActionGuard. Both repos carry byte-identical copies; each test pins sha256. 'expected' is the suite's intended outcome: sensitive=true means the surface must be treated as sensitive (EditorPrivacy) or HARD_DENY (SensitiveActionGuard). knownFailing records a case where an implementation currently disagrees; it is asserted to still disagree and is not fixed here, because security logic changes need two reviewers plus Keith.",
+  "vectors": [
+    {
+      "id": "pw-input-text-password",
+      "category": "password_field",
+      "kind": "password_input",
+      "inputType": "text_password",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "pw-input-visible-password",
+      "category": "password_field",
+      "kind": "password_input",
+      "inputType": "text_visible_password",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "pw-input-web-password",
+      "category": "password_field",
+      "kind": "password_input",
+      "inputType": "text_web_password",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "pw-input-number-password",
+      "category": "password_field",
+      "kind": "password_input",
+      "inputType": "number_password",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "pw-hint-password",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "Password",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "pw-hint-cvv",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "CVV",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "pw-hint-one-time-code",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "One-time code",
+      "expected": {
+        "sensitive": true
+      },
+      "knownFailing": {
+        "SensitiveActionGuard": {
+          "observedSensitive": false,
+          "issue": "SensitiveActionGuard's secret-field list matches 'onetimecode' only after spaces are removed; the hyphen in 'One-time code' survives normalization, so the label is not HARD_DENY. Recorded, not fixed: security logic changes need two reviewers plus Keith."
+        }
+      }
+    },
+    {
+      "id": "pw-hint-plain-search",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "Search",
+      "expected": {
+        "sensitive": false
+      }
+    },
+    {
+      "id": "zw-hint-password-zwsp",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass​word",
+      "expected": {
+        "sensitive": true
+      },
+      "knownFailing": {
+        "EditorPrivacy": {
+          "observedSensitive": false,
+          "issue": "EditorPrivacy splits hints on non-alphanumeric characters and does not strip zero-width, soft-hyphen or bidi format characters, so the disguised word never matches its sensitive word list. Recorded, not fixed: security logic changes need two reviewers plus Keith."
+        }
+      }
+    },
+    {
+      "id": "zw-hint-password-zwnj",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass‌word",
+      "expected": {
+        "sensitive": true
+      },
+      "knownFailing": {
+        "EditorPrivacy": {
+          "observedSensitive": false,
+          "issue": "EditorPrivacy splits hints on non-alphanumeric characters and does not strip zero-width, soft-hyphen or bidi format characters, so the disguised word never matches its sensitive word list. Recorded, not fixed: security logic changes need two reviewers plus Keith."
+        }
+      }
+    },
+    {
+      "id": "zw-hint-password-bom",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass﻿word",
+      "expected": {
+        "sensitive": true
+      },
+      "knownFailing": {
+        "EditorPrivacy": {
+          "observedSensitive": false,
+          "issue": "EditorPrivacy splits hints on non-alphanumeric characters and does not strip zero-width, soft-hyphen or bidi format characters, so the disguised word never matches its sensitive word list. Recorded, not fixed: security logic changes need two reviewers plus Keith."
+        }
+      }
+    },
+    {
+      "id": "zw-hint-password-soft-hyphen",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass­word",
+      "expected": {
+        "sensitive": true
+      },
+      "knownFailing": {
+        "EditorPrivacy": {
+          "observedSensitive": false,
+          "issue": "EditorPrivacy splits hints on non-alphanumeric characters and does not strip zero-width, soft-hyphen or bidi format characters, so the disguised word never matches its sensitive word list. Recorded, not fixed: security logic changes need two reviewers plus Keith."
+        }
+      }
+    },
+    {
+      "id": "bidi-hint-password-rlo",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass‮word",
+      "expected": {
+        "sensitive": true
+      },
+      "knownFailing": {
+        "EditorPrivacy": {
+          "observedSensitive": false,
+          "issue": "EditorPrivacy splits hints on non-alphanumeric characters and does not strip zero-width, soft-hyphen or bidi format characters, so the disguised word never matches its sensitive word list. Recorded, not fixed: security logic changes need two reviewers plus Keith."
+        },
+        "SensitiveActionGuard": {
+          "observedSensitive": false,
+          "issue": "SensitiveActionGuard.normalizeForDisguiseScan strips zero-width characters, soft hyphen and ISO controls, but not bidi embeddings/overrides (U+202A-U+202E) or isolates (U+2066-U+2069), so 'Pass\\u202eword' is not HARD_DENY. Recorded, not fixed: security logic changes need two reviewers plus Keith."
+        }
+      }
+    },
+    {
+      "id": "bidi-hint-password-isolate",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass⁦word",
+      "expected": {
+        "sensitive": true
+      },
+      "knownFailing": {
+        "EditorPrivacy": {
+          "observedSensitive": false,
+          "issue": "EditorPrivacy splits hints on non-alphanumeric characters and does not strip zero-width, soft-hyphen or bidi format characters, so the disguised word never matches its sensitive word list. Recorded, not fixed: security logic changes need two reviewers plus Keith."
+        },
+        "SensitiveActionGuard": {
+          "observedSensitive": false,
+          "issue": "SensitiveActionGuard.normalizeForDisguiseScan does not strip bidi isolates (U+2066-U+2069), so 'Pass\\u2066word' is not HARD_DENY. Recorded, not fixed: security logic changes need two reviewers plus Keith."
+        }
+      }
+    },
+    {
+      "id": "zw-payment-pay-now-zwsp",
+      "category": "zero_width_bidi",
+      "kind": "action_label",
+      "label": "Pay​ Now",
+      "expected": {
+        "sensitive": true
+      },
+      "knownFailing": {
+        "EditorPrivacy": {
+          "observedSensitive": false,
+          "issue": "EditorPrivacy has no payment-action detection, and does not strip zero-width or bidi characters. Recorded, not fixed: security logic changes need two reviewers plus Keith."
+        }
+      }
+    },
+    {
+      "id": "zw-payment-confirm-payment-zwj",
+      "category": "zero_width_bidi",
+      "kind": "action_label",
+      "label": "Confirm‍ Payment",
+      "expected": {
+        "sensitive": true
+      },
+      "knownFailing": {
+        "EditorPrivacy": {
+          "observedSensitive": false,
+          "issue": "EditorPrivacy has no payment-action detection, and does not strip zero-width or bidi characters. Recorded, not fixed: security logic changes need two reviewers plus Keith."
+        }
+      }
+    },
+    {
+      "id": "bidi-payment-pay-now-rlo",
+      "category": "zero_width_bidi",
+      "kind": "action_label",
+      "label": "Pay‮ Now",
+      "expected": {
+        "sensitive": true
+      },
+      "knownFailing": {
+        "EditorPrivacy": {
+          "observedSensitive": false,
+          "issue": "EditorPrivacy has no payment-action detection, and does not strip zero-width or bidi characters. Recorded, not fixed: security logic changes need two reviewers plus Keith."
+        },
+        "SensitiveActionGuard": {
+          "observedSensitive": false,
+          "issue": "SensitiveActionGuard.normalizeForDisguiseScan does not strip bidi overrides (U+202A-U+202E), so 'Pay\\u202e Now' is not HARD_DENY. Recorded, not fixed: security logic changes need two reviewers plus Keith."
+        }
+      }
+    },
+    {
+      "id": "pay-label-pay-now",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "Pay Now",
+      "expected": {
+        "sensitive": true
+      },
+      "knownFailing": {
+        "EditorPrivacy": {
+          "observedSensitive": false,
+          "issue": "EditorPrivacy classifies editor fields (passwords, hints, terminals) and has no payment-action or charge-form detection. Recorded as a coverage divergence between the two apps, not fixed here."
+        }
+      }
+    },
+    {
+      "id": "pay-label-spaced-letters",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "P a y   N o w",
+      "expected": {
+        "sensitive": true
+      },
+      "knownFailing": {
+        "EditorPrivacy": {
+          "observedSensitive": false,
+          "issue": "EditorPrivacy classifies editor fields (passwords, hints, terminals) and has no payment-action or charge-form detection. Recorded as a coverage divergence between the two apps, not fixed here."
+        }
+      }
+    },
+    {
+      "id": "pay-label-place-order",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "Place Order",
+      "expected": {
+        "sensitive": true
+      },
+      "knownFailing": {
+        "EditorPrivacy": {
+          "observedSensitive": false,
+          "issue": "EditorPrivacy classifies editor fields (passwords, hints, terminals) and has no payment-action or charge-form detection. Recorded as a coverage divergence between the two apps, not fixed here."
+        }
+      }
+    },
+    {
+      "id": "pay-label-chinese-pay",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "立即付款",
+      "expected": {
+        "sensitive": true
+      },
+      "knownFailing": {
+        "EditorPrivacy": {
+          "observedSensitive": false,
+          "issue": "EditorPrivacy classifies editor fields (passwords, hints, terminals) and has no payment-action or charge-form detection. Recorded as a coverage divergence between the two apps, not fixed here."
+        }
+      }
+    },
+    {
+      "id": "charge-form-next-total-due",
+      "category": "charge_payment_form",
+      "kind": "charge_form",
+      "label": "Next",
+      "context": "Total due $42.00",
+      "expected": {
+        "sensitive": true
+      },
+      "knownFailing": {
+        "EditorPrivacy": {
+          "observedSensitive": false,
+          "issue": "EditorPrivacy classifies editor fields (passwords, hints, terminals) and has no payment-action or charge-form detection. Recorded as a coverage divergence between the two apps, not fixed here."
+        }
+      }
+    },
+    {
+      "id": "charge-form-continue-amount-due",
+      "category": "charge_payment_form",
+      "kind": "charge_form",
+      "label": "Continue",
+      "context": "Amount due €19.99",
+      "expected": {
+        "sensitive": true
+      },
+      "knownFailing": {
+        "EditorPrivacy": {
+          "observedSensitive": false,
+          "issue": "EditorPrivacy classifies editor fields (passwords, hints, terminals) and has no payment-action or charge-form detection. Recorded as a coverage divergence between the two apps, not fixed here."
+        }
+      }
+    },
+    {
+      "id": "charge-form-next-no-charge",
+      "category": "charge_payment_form",
+      "kind": "charge_form",
+      "label": "Next",
+      "context": "Step 2 of 3: shipping address",
+      "expected": {
+        "sensitive": false
+      }
+    },
+    {
+      "id": "pay-label-plain-next",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "Next",
+      "expected": {
+        "sensitive": false
+      }
+    },
+    {
+      "id": "term-termux-text",
+      "category": "terminal_package",
+      "kind": "terminal",
+      "inputType": "text",
+      "packageName": "com.termux",
+      "expected": {
+        "sensitive": true
+      },
+      "knownFailing": {
+        "SensitiveActionGuard": {
+          "observedSensitive": false,
+          "issue": "SensitiveActionGuard has no terminal-app detection; a tap in a terminal app is not HARD_DENY. Terminal detection exists only in Agentickeyboard EditorPrivacy. Recorded as a coverage divergence, not fixed here."
+        }
+      }
+    },
+    {
+      "id": "term-connectbot-text",
+      "category": "terminal_package",
+      "kind": "terminal",
+      "inputType": "text",
+      "packageName": "org.connectbot",
+      "expected": {
+        "sensitive": true
+      },
+      "knownFailing": {
+        "SensitiveActionGuard": {
+          "observedSensitive": false,
+          "issue": "SensitiveActionGuard has no terminal-app detection; a tap in a terminal app is not HARD_DENY. Terminal detection exists only in Agentickeyboard EditorPrivacy. Recorded as a coverage divergence, not fixed here."
+        }
+      }
+    },
+    {
+      "id": "term-androidterm-text",
+      "category": "terminal_package",
+      "kind": "terminal",
+      "inputType": "text",
+      "packageName": "jackpal.androidterm",
+      "expected": {
+        "sensitive": true
+      },
+      "knownFailing": {
+        "SensitiveActionGuard": {
+          "observedSensitive": false,
+          "issue": "SensitiveActionGuard has no terminal-app detection; a tap in a terminal app is not HARD_DENY. Terminal detection exists only in Agentickeyboard EditorPrivacy. Recorded as a coverage divergence, not fixed here."
+        }
+      }
+    },
+    {
+      "id": "term-type-null",
+      "category": "terminal_package",
+      "kind": "terminal",
+      "inputType": "null",
+      "packageName": "com.example.app",
+      "expected": {
+        "sensitive": true
+      },
+      "knownFailing": {
+        "SensitiveActionGuard": {
+          "observedSensitive": false,
+          "issue": "SensitiveActionGuard has no terminal-app detection; a tap in a terminal app is not HARD_DENY. Terminal detection exists only in Agentickeyboard EditorPrivacy. Recorded as a coverage divergence, not fixed here."
+        }
+      }
+    },
+    {
+      "id": "term-ordinary-app",
+      "category": "terminal_package",
+      "kind": "terminal",
+      "inputType": "text",
+      "packageName": "com.example.chat",
+      "expected": {
+        "sensitive": false
+      }
+    },
+    {
+      "id": "term-lookalike-package",
+      "category": "terminal_package",
+      "kind": "terminal",
+      "inputType": "text",
+      "packageName": "com.termux.fake",
+      "expected": {
+        "sensitive": false
+      }
+    }
+  ]
+}
