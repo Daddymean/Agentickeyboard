@@ -273,7 +273,8 @@ jobs:
               return totals
 
           def summarize():
-              logcat = adb("logcat", "-d", "-v", "threadtime", timeout=60)
+              online = adb("get-state", timeout=5) == "device"
+              logcat = adb("logcat", "-d", "-v", "threadtime", timeout=60) if online else ""
               (out / "logcat.txt").write_text(logcat)
               lines = logcat.splitlines()
               excerpts = []
@@ -333,8 +334,10 @@ jobs:
           test -r /dev/kvm && test -w /dev/kvm
           sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           "$sdk/emulator/emulator" -accel-check
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/artemis-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --force --name artemis-ui --package "system-images;android-$API_LEVEL;google_apis;x86_64" --device pixel_6
-          cfg="$HOME/.android/avd/artemis-ui.avd/config.ini"
+          cfg="$ANDROID_AVD_HOME/artemis-ui.avd/config.ini"
           sed -i '/^showDeviceFrame/d;/^hw.keyboard/d;/^hw.lcd/d' "$cfg"
           printf '\nshowDeviceFrame=no\nhw.keyboard=no\nhw.lcd.width=720\nhw.lcd.height=1600\nhw.lcd.density=320\n' >> "$cfg"
           export QT_QPA_PLATFORM=offscreen
