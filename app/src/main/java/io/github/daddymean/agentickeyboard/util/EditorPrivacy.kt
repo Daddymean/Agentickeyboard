@@ -308,8 +308,67 @@ object EditorPrivacy {
             val joined = wordsWithInvisible(raw, asSpace = false, separateSymbols = false)
             if (joined != removed) result = result + joined
         }
+        // NFKC can join an adjacent non-ASCII character to a word. Retain the
+        // original ASCII-token reading as an additional check, so normalization
+        // does not lose labels that the unnormalized matcher recognised.
+        if (hasNonAscii(raw)) {
+            val original = originalAsciiWords(raw)
+            if (original.isNotEmpty() && original != removed && original != result) result = result + original
+            if (hasInvisible(raw)) {
+                val withoutInvisible = originalAsciiWords(removeInvisible(raw))
+                if (withoutInvisible.isNotEmpty() && withoutInvisible != original &&
+                    withoutInvisible != removed) result = result + withoutInvisible
+            }
+        }
         return result
     }
+
+    private fun hasNonAscii(raw: String): Boolean = raw.any { it.code >= 0x80 }
+
+    private fun hasInvisible(raw: String): Boolean {
+        var i = 0
+        while (i < raw.length) {
+            val cp = raw.codePointAt(i)
+            i += Character.charCount(cp)
+            if (isInvisibleCodePoint(cp)) return true
+        }
+        return false
+    }
+
+    private fun removeInvisible(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            val cp = raw.codePointAt(i)
+            i += Character.charCount(cp)
+            if (!isInvisibleCodePoint(cp)) sb.appendCodePoint(cp)
+        }
+        return sb.toString()
+    }
+
+    /** Linear tokenize of the original text, before compatibility normalization. */
+    private fun originalAsciiText(raw: String): String {
+        val sb = StringBuilder(raw.length + 8)
+        for (i in raw.indices) {
+            val c = raw[i]
+            if (i > 0 && upper(c)) {
+                val prev = raw[i - 1]
+                if (lower(prev) || digit(prev) ||
+                    (upper(prev) && i + 1 < raw.length && lower(raw[i + 1]))) sb.append(' ')
+            }
+            when {
+                lower(c) || digit(c) -> sb.append(c)
+                upper(c) -> sb.append((c.code + ('a'.code - 'A'.code)).toChar())
+                c == '\u212A' -> sb.append('k')
+                c == '\u0130' -> sb.append("i ")
+                else -> sb.append(' ')
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun originalAsciiWords(raw: String): List<String> =
+        tokenTexts(originalAsciiText(raw))
 
     private fun wordsWithInvisible(raw: String, asSpace: Boolean, separateSymbols: Boolean = true): List<String> {
         val cleaned = cleanCopy(raw, asSpace, separateSymbols)
@@ -374,6 +433,13 @@ object EditorPrivacy {
             if (hasCompatibilitySymbol(hint) &&
                 paymentIn(hint, invisibleAsSpace = false, separateSymbols = false)
             ) return true
+            if (hasNonAscii(hint)) {
+                val original = originalAsciiText(hint)
+                if (paymentIn(original, invisibleAsSpace = false)) return true
+                if (hasInvisible(hint) &&
+                    paymentIn(originalAsciiText(removeInvisible(hint)), invisibleAsSpace = false)
+                ) return true
+            }
         }
         return false
     }
