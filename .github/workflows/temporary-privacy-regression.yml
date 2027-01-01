@@ -1,0 +1,36 @@
+name: Isolated keyboard privacy regression (temporary)
+on:
+  push:
+    branches: [frank/privacy-original-variants-validation-20270101]
+permissions:
+  contents: read
+jobs:
+  privacy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Compile and run exact synthetic privacy tests
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:testDebugUnitTest --tests '*EditorPrivacy*Test' --tests '*TwinPrivacyFilterTest'
+      - name: Emit bounded synthetic test counts
+        if: always()
+        shell: python
+        run: |
+          import glob, xml.etree.ElementTree as E
+          paths=glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml')
+          print('reports=',len(paths))
+          for path in sorted(paths):
+              r=E.parse(path).getroot()
+              print(r.attrib.get('name'), 'tests=',r.attrib.get('tests'), 'failures=',r.attrib.get('failures'), 'errors=',r.attrib.get('errors'), 'skipped=',r.attrib.get('skipped'))
+              for case in r.findall('testcase'):
+                  if case.find('failure') is not None or case.find('error') is not None:
+                      print('failed:',case.attrib.get('name'))
