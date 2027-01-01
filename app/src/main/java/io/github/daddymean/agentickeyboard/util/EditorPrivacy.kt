@@ -42,6 +42,7 @@ object EditorPrivacy {
     ): Boolean =
         isSensitiveEditor(inputType, imeOptions) ||
             hasSensitiveHint(hints) ||
+            hasPaymentSurfaceHint(hints) ||
             isOneTimeCode(inputType, hints) ||
             privateImeOptionsRequestNoPersonalizedLearning(privateImeOptions) ||
             hints.any { privateImeOptionsRequestNoPersonalizedLearning(it) } ||
@@ -98,9 +99,71 @@ object EditorPrivacy {
 
     private fun hintWords(hints: List<String?>): List<String> = hints.filterNotNull().flatMap(::words)
 
+    /**
+     * Removes invisible format characters that can disguise a sensitive label:
+     * zero-width space/non-joiner/joiner (U+200B..U+200D), BOM (U+FEFF), soft
+     * hyphen (U+00AD), bidi embeddings/overrides (U+202A..U+202E) and bidi
+     * isolates (U+2066..U+2069). "Pass\u200bword" then reads as "password".
+     */
+    fun stripInvisibleFormatChars(raw: String): String {
+        if (raw.none { it in INVISIBLE_FORMAT_CHARS }) return raw
+        return raw.filterNot { it in INVISIBLE_FORMAT_CHARS }
+    }
+
+    private val INVISIBLE_FORMAT_CHARS: Set<Char> = buildSet {
+        add('\u200B'); add('\u200C'); add('\u200D')
+        add('\uFEFF'); add('\u00AD')
+        for (c in '\u202A'..'\u202E') add(c)
+        for (c in '\u2066'..'\u2069') add(c)
+    }
+
+    /**
+     * Payment / charge surfaces named by editor metadata (hint text, label, field
+     * name): a payment action such as "Pay Now", "Confirm Payment", "Place Order"
+     * or the Chinese equivalents, including spaced-out ("P a y   N o w") and
+     * invisible-character disguises; or a charge-bearing form, where one hint
+     * names both a charge ("total due", "amount due", ...) and a currency amount.
+     * Treated as sensitive: no learning, no capture. Fail-closed and always on.
+     * The phrase lists follow Alterego's SensitiveActionGuard.
+     */
+    fun hasPaymentSurfaceHint(hints: List<String?>): Boolean {
+        for (hint in hints) {
+            if (hint.isNullOrBlank()) continue
+            val cleaned = stripInvisibleFormatChars(hint).lowercase()
+            val spaced = cleaned.trim().replace(WHITESPACE_REGEX, " ")
+            val collapsed = spaced.replace(" ", "")
+            if (PAYMENT_ACTION_PHRASES_SPACED.any { spaced.contains(it) }) return true
+            if (PAYMENT_ACTION_PHRASES_COLLAPSED.any { collapsed.contains(it) }) return true
+            val hasAmount = CURRENCY_AMOUNT_REGEX.containsMatchIn(spaced)
+            val hasChargeTerm = CHARGE_CONTEXT_TERMS.any { spaced.contains(it) || collapsed.contains(it) }
+            if (hasAmount && hasChargeTerm) return true
+        }
+        return false
+    }
+
+    private val WHITESPACE_REGEX = Regex("\\s+")
+    private val CURRENCY_AMOUNT_REGEX =
+        Regex("(\\$|\u20ac|\u00a3|\u00a5|usd|eur|gbp|cny|rmb)\\s*\\d+|\\d+(?:\\.\\d{1,2})?\\s*(\u5143|usd|dollars)")
+    private val CHARGE_CONTEXT_TERMS = listOf(
+        "total due", "amount due", "order total", "charge", "payment",
+        "\u4ed8\u6b3e", "\u5e94\u4ed8\u6b3e", "\u5b9e\u4ed8\u6b3e", "\u5408\u8ba1", "\u652f\u4ed8"
+    )
+    private val PAYMENT_ACTION_PHRASES_SPACED = listOf(
+        "pay now", "confirm payment", "authorize payment", "place order",
+        "complete purchase", "buy now", "one-click buy", "send money",
+        "wire transfer", "confirm transfer", "submit payment", "apple pay", "google pay"
+    )
+    private val PAYMENT_ACTION_PHRASES_COLLAPSED = listOf(
+        "paynow", "confirmpayment", "authorizepayment", "placeorder",
+        "completepurchase", "buynow", "sendmoney", "wiretransfer", "submitpayment",
+        "\u7acb\u5373\u4ed8\u6b3e", "\u786e\u8ba4\u652f\u4ed8", "\u7acb\u5373\u652f\u4ed8", "\u53bb\u4ed8\u6b3e",
+        "\u514d\u5bc6\u652f\u4ed8", "\u786e\u8ba4\u8f6c\u8d26", "\u7acb\u5373\u8d2d\u4e70"
+    )
+
     /** Splits camelCase, snake_case, kebab-case and spaces into lower-case words. */
     fun words(raw: String): List<String> =
-        raw.replace(Regex("([a-z0-9])([A-Z])"), "$1 $2")
+        stripInvisibleFormatChars(raw)
+            .replace(Regex("([a-z0-9])([A-Z])"), "$1 $2")
             .replace(Regex("([A-Z]+)([A-Z][a-z])"), "$1 $2")
             .lowercase()
             .split(Regex("[^a-z0-9]+"))

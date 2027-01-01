@@ -87,12 +87,6 @@
       "label": "Pass​word",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy splits hints on non-alphanumeric characters and does not strip zero-width, soft-hyphen or bidi format characters, so the disguised word never matches its sensitive word list. Recorded, not fixed: security logic changes need two reviewers plus Keith."
-        }
       }
     },
     {
@@ -102,12 +96,6 @@
       "label": "Pass‌word",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy splits hints on non-alphanumeric characters and does not strip zero-width, soft-hyphen or bidi format characters, so the disguised word never matches its sensitive word list. Recorded, not fixed: security logic changes need two reviewers plus Keith."
-        }
       }
     },
     {
@@ -117,12 +105,6 @@
       "label": "Pass﻿word",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy splits hints on non-alphanumeric characters and does not strip zero-width, soft-hyphen or bidi format characters, so the disguised word never matches its sensitive word list. Recorded, not fixed: security logic changes need two reviewers plus Keith."
-        }
       }
     },
     {
@@ -132,12 +114,6 @@
       "label": "Pass­word",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy splits hints on non-alphanumeric characters and does not strip zero-width, soft-hyphen or bidi format characters, so the disguised word never matches its sensitive word list. Recorded, not fixed: security logic changes need two reviewers plus Keith."
-        }
       }
     },
     {
@@ -149,10 +125,6 @@
         "sensitive": true
       },
       "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy splits hints on non-alphanumeric characters and does not strip zero-width, soft-hyphen or bidi format characters, so the disguised word never matches its sensitive word list. Recorded, not fixed: security logic changes need two reviewers plus Keith."
-        },
         "SensitiveActionGuard": {
           "observedSensitive": false,
           "issue": "SensitiveActionGuard.normalizeForDisguiseScan strips zero-width characters, soft hyphen and ISO controls, but not bidi embeddings/overrides (U+202A-U+202E) or isolates (U+2066-U+2069), so 'Pass\\u202eword' is not HARD_DENY. Recorded, not fixed: security logic changes need two reviewers plus Keith."
@@ -168,10 +140,6 @@
         "sensitive": true
       },
       "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy splits hints on non-alphanumeric characters and does not strip zero-width, soft-hyphen or bidi format characters, so the disguised word never matches its sensitive word list. Recorded, not fixed: security logic changes need two reviewers plus Keith."
-        },
         "SensitiveActionGuard": {
           "observedSensitive": false,
           "issue": "SensitiveActionGuard.normalizeForDisguiseScan does not strip bidi isolates (U+2066-U+2069), so 'Pass\\u2066word' is not HARD_DENY. Recorded, not fixed: security logic changes need two reviewers plus Keith."
@@ -185,12 +153,6 @@
       "label": "Pay​ Now",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy has no payment-action detection, and does not strip zero-width or bidi characters. Recorded, not fixed: security logic changes need two reviewers plus Keith."
-        }
       }
     },
     {
@@ -200,12 +162,6 @@
       "label": "Confirm‍ Payment",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy has no payment-action detection, and does not strip zero-width or bidi characters. Recorded, not fixed: security logic changes need two reviewers plus Keith."
-        }
       }
     },
     {
@@ -217,10 +173,6 @@
         "sensitive": true
       },
       "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy has no payment-action detection, and does not strip zero-width or bidi characters. Recorded, not fixed: security logic changes need two reviewers plus Keith."
-        },
         "SensitiveActionGuard": {
           "observedSensitive": false,
           "issue": "SensitiveActionGuard.normalizeForDisguiseScan does not strip bidi overrides (U+202A-U+202E), so 'Pay\\u202e Now' is not HARD_DENY. Recorded, not fixed: security logic changes need two reviewers plus Keith."
@@ -234,12 +186,6 @@
       "label": "Pay Now",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy classifies editor fields (passwords, hints, terminals) and has no payment-action or charge-form detection. Recorded as a coverage divergence between the two apps, not fixed here."
-        }
       }
     },
     {
@@ -249,12 +195,6 @@
       "label": "P a y   N o w",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy classifies editor fields (passwords, hints, terminals) and has no payment-action or charge-form detection. Recorded as a coverage divergence between the two apps, not fixed here."
-        }
       }
     },
     {
@@ -264,12 +204,6 @@
       "label": "Place Order",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy classifies editor fields (passwords, hints, terminals) and has no payment-action or charge-form detection. Recorded as a coverage divergence between the two apps, not fixed here."
-        }
       }
     },
     {
@@ -279,12 +213,6 @@
       "label": "立即付款",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy classifies editor fields (passwords, hints, terminals) and has no payment-action or charge-form detection. Recorded as a coverage divergence between the two apps, not fixed here."
-        }
       }
     },
     {
@@ -295,12 +223,6 @@
       "context": "Total due $42.00",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy classifies editor fields (passwords, hints, terminals) and has no payment-action or charge-form detection. Recorded as a coverage divergence between the two apps, not fixed here."
-        }
       }
     },
     {
@@ -311,12 +233,6 @@
       "context": "Amount due €19.99",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy classifies editor fields (passwords, hints, terminals) and has no payment-action or charge-form detection. Recorded as a coverage divergence between the two apps, not fixed here."
-        }
       }
     },
     {
