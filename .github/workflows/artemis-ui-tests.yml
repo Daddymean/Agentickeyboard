@@ -2,10 +2,6 @@
 name: ARTEMIS UI tests
 
 on:
-  pull_request:
-    branches: [main]
-    types: [synchronize]
-    paths: ['.github/workflows/artemis-ui-tests.yml']
   workflow_dispatch:
     inputs:
       profile:
@@ -19,7 +15,6 @@ permissions:
 
 jobs:
   ui-tests:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.head_ref == 'ci/artemis-ui-tests' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     defaults:
@@ -224,7 +219,13 @@ jobs:
                   (d / "logcat-crash.txt").write_text(adb("logcat", "-d", "-b", "crash", timeout=60))
                   text = final.read_text(errors="replace") if final.exists() else ""
                   # Match only the final synthesized result, never the prompt in the agent log.
-                  m = re.search(r"VERDICT:\s*(PASS|FAIL)\b[^\r\n\"]*", text)
+                  try:
+                      decoded = json.loads(text)
+                      if isinstance(decoded, str):
+                          text = decoded
+                  except ValueError:
+                      pass
+                  m = re.search(r"VERDICT:\s*(PASS|FAIL)\b[^\r\n]*", text)
                   verdict = m.group(1) if m else "MISSING"
                   detail = m.group(0) if m else "No verdict found in the final Artemis output."
                   if t.get("enable_ime"):
