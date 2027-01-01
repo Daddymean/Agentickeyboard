@@ -1,0 +1,393 @@
+# Manual AI-driven UI tests with Google Artemis (https://github.com/google/artemis).
+name: ARTEMIS UI tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Artemis execution profile
+        type: choice
+        options: [pro, flash]
+        default: pro
+
+permissions:
+  contents: read
+
+jobs:
+  ui-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      ARTEMIS_COMMIT: 351ca8422f7b5b54e80a9c1ce03a222e02415b6b
+      API_LEVEL: "35"
+      ARTEMIS_CLOUD_MODE: "0"
+      ADB_DEVICE_SERIAL: emulator-5554
+      ANDROID_SERIAL: emulator-5554
+      PYTHONUTF8: "1"
+      UV_NO_PROGRESS: "1"
+      APP_PACKAGE: com.aistudio.agentickeyboard.vqkymt
+      APP_ACTIVITY: io.github.daddymean.agentickeyboard.MainActivity
+      KEYBOARD_TEST: "1"
+      ARTEMIS_PROFILE: ${{ inputs.profile || 'pro' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set output paths
+        run: |
+          {
+            echo "ARTEMIS_ROOT=$RUNNER_TEMP/artemis"
+            echo "ARTEMIS_OUT=$RUNNER_TEMP/artemis-results"
+            echo "ARTEMIS_TRACES_DIR=$RUNNER_TEMP/artemis-results/traces"
+            echo "APK_PATH=$RUNNER_TEMP/app-under-test.apk"
+          } >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/artemis-results/traces"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Install Android SDK and emulator image
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "$sdk/platform-tools" >> "$GITHUB_PATH"
+          sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null || true
+          "$sdkmanager" --sdk_root="$sdk" 'platform-tools' 'emulator' "system-images;android-$API_LEVEL;google_apis;x86_64" 'build-tools;36.0.0' 
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        run: bash gradlew --no-daemon :app:assembleDebug
+
+      - name: Select APK for the x86_64 emulator
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          dir=app/build/outputs/apk/debug
+          apks=("$dir"/*-x86_64-debug.apk)
+          if (( ${#apks[@]} == 0 )); then
+            apks=("$dir"/*-universal-debug.apk)
+          fi
+          if (( ${#apks[@]} == 0 )) && [[ -f "$dir/app-debug.apk" ]]; then
+            apks=("$dir/app-debug.apk")
+          fi
+          if (( ${#apks[@]} == 0 )); then
+            echo "::error::No x86_64 or universal debug APK found in $dir"
+            ls -l "$dir" || true
+            exit 1
+          fi
+          apk="${apks[0]}"
+          echo "Selected APK: $apk"
+          cp "$apk" "$APK_PATH"
+          { echo "$apk"; sha256sum "$APK_PATH"; } | tee "$ARTEMIS_OUT/apk-selection.txt"
+
+      - name: Install pinned Artemis
+        run: |
+          set -euo pipefail
+          git init -q "$ARTEMIS_ROOT"
+          git -C "$ARTEMIS_ROOT" fetch --depth=1 https://github.com/google/artemis.git "$ARTEMIS_COMMIT"
+          git -C "$ARTEMIS_ROOT" checkout --detach FETCH_HEAD
+          test "$(git -C "$ARTEMIS_ROOT" rev-parse HEAD)" = "$ARTEMIS_COMMIT"
+          cd "$ARTEMIS_ROOT"
+          uv sync --frozen --no-dev --python 3.12
+          test -x "$ARTEMIS_ROOT/.venv/bin/artemis"
+
+      - name: Prepare test runner
+        run: |
+          cat > "$ARTEMIS_OUT/tasks.json" <<'TASKS_EOF'
+          [
+            {
+              "id": "keyboard-1-enable-ime",
+              "enable_ime": true,
+              "goal": "Open the Agentic Keyboard app (com.aistudio.agentickeyboard.vqkymt). Enable Agentic Keyboard as an input method through its setup guide or Android Settings, accepting the Android warning on this test emulator. Then make Agentic Keyboard the current default keyboard. Confirm that it appears when you focus a text field. Do not enable Accessibility or other extra permissions."
+            },
+            {
+              "id": "keyboard-2-type-text",
+              "goal": "Open the Agentic Keyboard app (com.aistudio.agentickeyboard.vqkymt), skip any nonessential introductory screens, and find the Simulation Text Sandbox text field in the Playground or Bento Workspace. If you cannot find it, use the search field in Android Settings instead. Focus the field and confirm Agentic Keyboard is the on-screen keyboard. Clear any existing text in the field using the keyboard's backspace key. Type by tapping the individual keys of the on-screen Agentic Keyboard one at a time. Do not use text-entry actions, ADB input, pasting, or setting the field value, because those bypass the keyboard being tested. Type the words hello world. Pass only if the field contains hello world, ignoring capitalization."
+            },
+            {
+              "id": "keyboard-3-autocorrect",
+              "goal": "Open the Agentic Keyboard app (com.aistudio.agentickeyboard.vqkymt), skip any nonessential introductory screens, and find the Simulation Text Sandbox text field in the Playground or Bento Workspace. If you cannot find it, use the search field in Android Settings instead. Focus the field and confirm Agentic Keyboard is the on-screen keyboard. Clear any existing text in the field using the keyboard's backspace key. Type by tapping the individual keys of the on-screen Agentic Keyboard one at a time. Do not use text-entry actions, ADB input, pasting, or setting the field value, because those bypass the keyboard being tested. Type the misspelled word teh, letter by letter, and then tap the space bar. Pass only if autocorrect changes it to the."
+            },
+            {
+              "id": "keyboard-4-undo",
+              "goal": "Open the Agentic Keyboard app (com.aistudio.agentickeyboard.vqkymt), skip any nonessential introductory screens, and find the Simulation Text Sandbox text field in the Playground or Bento Workspace. If you cannot find it, use the search field in Android Settings instead. Focus the field and confirm Agentic Keyboard is the on-screen keyboard. Clear any existing text in the field using the keyboard's backspace key. Type by tapping the individual keys of the on-screen Agentic Keyboard one at a time. Do not use text-entry actions, ADB input, pasting, or setting the field value, because those bypass the keyboard being tested. Type the misspelled word teh, letter by letter, and then tap the space bar so that it is autocorrected. Immediately press the keyboard's backspace key once, or its undo control if the keyboard indicates one. Pass only if the autocorrection is undone and the original word teh is restored."
+            },
+            {
+              "id": "keyboard-5-suggestions",
+              "goal": "Open the Agentic Keyboard app (com.aistudio.agentickeyboard.vqkymt), skip any nonessential introductory screens, and find the Simulation Text Sandbox text field in the Playground or Bento Workspace. If you cannot find it, use the search field in Android Settings instead. Focus the field and confirm Agentic Keyboard is the on-screen keyboard. Clear any existing text in the field using the keyboard's backspace key. Type by tapping the individual keys of the on-screen Agentic Keyboard one at a time. Do not use text-entry actions, ADB input, pasting, or setting the field value, because those bypass the keyboard being tested. Type the letters hel, one key at a time, without pressing space. Confirm that the suggestion bar shows word suggestions. Tap one suggestion and confirm that the suggested word is inserted into the text field."
+            }
+          ]
+          TASKS_EOF
+          cat > "$RUNNER_TEMP/artemis-runner.py" <<'RUNNER_EOF'
+          import json, os, re, signal, sqlite3, subprocess, sys, time
+          from pathlib import Path
+
+          out = Path(os.environ["ARTEMIS_OUT"])
+          root = Path(os.environ["ARTEMIS_ROOT"])
+          pkg = os.environ["APP_PACKAGE"]
+          activity = os.environ["APP_ACTIVITY"]
+          tasks = json.loads((out / "tasks.json").read_text())
+
+          def adb(*args, timeout=30):
+              try:
+                  return subprocess.run(["adb", "-s", "emulator-5554", *args],
+                                        capture_output=True, text=True, timeout=timeout).stdout.strip()
+              except Exception as e:
+                  return "adb error: " + str(e)
+
+          def launch():
+              adb("shell", "am", "start", "-W", "-n", pkg + "/" + activity, timeout=90)
+              time.sleep(2)
+
+          def screenshot(name):
+              try:
+                  with open(out / (name + ".png"), "wb") as f:
+                      subprocess.run(["adb", "-s", "emulator-5554", "exec-out", "screencap", "-p"],
+                                     stdout=f, stderr=subprocess.DEVNULL, timeout=30)
+              except Exception as e:
+                  print("Screenshot failed:", e)
+
+          def keyboard_id():
+              for line in adb("shell", "ime", "list", "-a", "-s").splitlines():
+                  if line.strip().startswith(pkg + "/"):
+                      return line.strip()
+              return ""
+
+          Common = (" Use only synthetic test data. Do not sign in to any account, do not enter personal data, "
+                    "and do not uninstall any app. This is a test: if the app does not behave as expected, "
+                    "finish honestly and report the problem. At the end, report a single line beginning with "
+                    "VERDICT: followed by the word PASS or the word FAIL, then a hyphen and one sentence explaining why.")
+
+          def run_tasks():
+              results = []
+              for t in tasks:
+                  name = t["id"]
+                  d = out / name
+                  d.mkdir(exist_ok=True)
+                  if t.get("restart"):
+                      adb("shell", "am", "force-stop", pkg)
+                      time.sleep(2)
+                  if os.environ.get("KEYBOARD_TEST") == "1" and not t.get("enable_ime"):
+                      ime = keyboard_id()
+                      if ime and not adb("shell", "settings", "get", "secure", "default_input_method").startswith(pkg + "/"):
+                          adb("shell", "ime", "enable", ime)
+                          adb("shell", "ime", "set", ime)
+                  launch()
+                  final = d / "final-output.txt"
+                  env = dict(os.environ)
+                  env["RESULTS_OUTPUT_PATH"] = str(final)
+                  env["ARTEMIS_TRACES_DIR"] = str(out / "traces")
+                  cmd = [str(root / ".venv/bin/artemis"), "run", t["goal"] + Common,
+                         "--profile", os.environ.get("ARTEMIS_PROFILE", "pro"),
+                         "--device-serial", "emulator-5554",
+                         "--standalone",
+                         "--test-name", name,
+                         "--traces-path", str(out / "traces"),
+                         "--without-video-recording-tools",
+                         "--verification-level", "final",
+                         "--enable-outputter",
+                         "--output-description",
+                         'Plain text. The first line must be "VERDICT: PASS - reason" or "VERDICT: FAIL - reason". '
+                         'Copy the verdict of the test faithfully. Then describe what was actually observed on screen.']
+                  print("::group::" + name, flush=True)
+                  start = time.time()
+                  log = d / "artemis.log"
+                  with open(log, "w") as f:
+                      p = subprocess.Popen(cmd, cwd=root, env=env, stdout=f, stderr=subprocess.STDOUT,
+                                           start_new_session=True)
+                      try:
+                          rc = p.wait(timeout=int(os.environ.get("TASK_TIMEOUT_SECONDS", "720")))
+                      except subprocess.TimeoutExpired:
+                          os.killpg(p.pid, signal.SIGTERM)
+                          try:
+                              p.wait(timeout=20)
+                          except subprocess.TimeoutExpired:
+                              os.killpg(p.pid, signal.SIGKILL)
+                              p.wait()
+                          rc = 124
+                  screenshot(name + "/final")
+                  (d / "logcat-crash.txt").write_text(adb("logcat", "-d", "-b", "crash", timeout=60))
+                  text = final.read_text(errors="replace") if final.exists() else ""
+                  # Match only the final synthesized result, never the prompt in the agent log.
+                  m = re.search(r"VERDICT:\s*(PASS|FAIL)\b[^\r\n\"]*", text)
+                  verdict = m.group(1) if m else "MISSING"
+                  detail = m.group(0) if m else "No verdict found in the final Artemis output."
+                  if t.get("enable_ime"):
+                      current = adb("shell", "settings", "get", "secure", "default_input_method")
+                      print("Default input method:", current)
+                      if not current.startswith(pkg + "/"):
+                          verdict = "FAIL"
+                          detail = "VERDICT: FAIL - Android default input method is " + current + ". Agent output: " + detail
+                  if os.environ.get("KEYBOARD_TEST") == "1":
+                      (d / "default-input-method.txt").write_text(
+                          adb("shell", "settings", "get", "secure", "default_input_method") + "\n")
+                  if rc != 0 and verdict == "PASS":
+                      verdict = "FAIL"
+                      detail = "VERDICT: FAIL - Artemis exited with code " + str(rc) + ". Agent output: " + detail
+                  results.append({"id": name, "verdict": verdict, "detail": detail,
+                                  "exit_code": rc, "seconds": round(time.time() - start)})
+                  (out / "results.json").write_text(json.dumps(results, indent=2))
+                  key = os.environ.get("GEMINI_API_KEY", "")
+                  tail = log.read_text(errors="replace")[-6000:]
+                  print(tail.replace(key, "[REDACTED]") if key else tail)
+                  print("::endgroup::", flush=True)
+                  print(name + ": " + detail, flush=True)
+
+          def usage():
+              totals = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0,
+                        "cached_tokens": 0, "total_tokens": 0}
+              for db in out.rglob("data_engine.db"):
+                  try:
+                      con = sqlite3.connect(str(db))
+                      tables = [r[0] for r in con.execute("select name from sqlite_master where type='table'")]
+                      for table in tables:
+                          cols = [r[1] for r in con.execute('pragma table_info("' + table + '")')]
+                          if "name" not in cols or "payload" not in cols:
+                              continue
+                          for (payload,) in con.execute('select payload from "' + table + '" where name=?', ("llm_usage",)):
+                              try:
+                                  p = json.loads(payload)
+                              except Exception:
+                                  continue
+                              totals["calls"] += 1
+                              for k in ("prompt_tokens", "completion_tokens", "cached_tokens", "total_tokens"):
+                                  totals[k] += int(p.get(k) or 0)
+                      con.close()
+                  except Exception as e:
+                      print("Could not read usage from", db, e)
+              return totals
+
+          def summarize():
+              logcat = adb("logcat", "-d", "-v", "threadtime", timeout=60)
+              (out / "logcat.txt").write_text(logcat)
+              lines = logcat.splitlines()
+              excerpts = []
+              count = 0
+              for i, line in enumerate(lines):
+                  if "FATAL EXCEPTION" in line or "ANR in " in line:
+                      count += 1
+                      excerpts.extend(lines[i:i + (20 if "FATAL EXCEPTION" in line else 4)])
+                      excerpts.append("")
+              (out / "crashes.txt").write_text("\n".join(excerpts))
+              results = json.loads((out / "results.json").read_text()) if (out / "results.json").exists() else []
+              u = usage()
+              (out / "usage.json").write_text(json.dumps(u, indent=2))
+              md = ["## Artemis UI tests", "", "| Task | Verdict | Time | Details |", "|---|---|---:|---|"]
+              by_id = {r["id"]: r for r in results}
+              failed = False
+              for t in tasks:
+                  r = by_id.get(t["id"])
+                  if not r:
+                      failed = True
+                      md.append("| " + t["id"] + " | NOT RUN | | |")
+                      continue
+                  if r["verdict"] != "PASS":
+                      failed = True
+                  detail = r["detail"].replace("|", "/")
+                  md.append("| " + t["id"] + " | " + r["verdict"] + " | " + str(r["seconds"]) + " s | " + detail + " |")
+              md += ["", "LLM usage: " + json.dumps(u), "", "Crash/ANR log entries: " + str(count)]
+              report = "\n".join(md) + "\n"
+              (out / "summary.md").write_text(report)
+              print(report)
+              if os.environ.get("GITHUB_STEP_SUMMARY"):
+                  with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+                      f.write(report)
+
+              key = os.environ.get("GEMINI_API_KEY", "").encode()
+              if key:
+                  for p in out.rglob("*"):
+                      if p.is_file():
+                          data = p.read_bytes()
+                          if key in data:
+                              p.write_bytes(data.replace(key, b"[REDACTED]"))
+              return 1 if failed else 0
+
+          if __name__ == "__main__":
+              if sys.argv[1] == "run":
+                  run_tasks()
+              else:
+                  sys.exit(summarize())
+          RUNNER_EOF
+
+      - name: Start emulator with KVM and install APK
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          "$sdk/emulator/emulator" -accel-check
+          echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --force --name artemis-ui --package "system-images;android-$API_LEVEL;google_apis;x86_64" --device pixel_6
+          cfg="$HOME/.android/avd/artemis-ui.avd/config.ini"
+          sed -i '/^showDeviceFrame/d;/^hw.keyboard/d;/^hw.lcd/d' "$cfg"
+          printf '\nshowDeviceFrame=no\nhw.keyboard=no\nhw.lcd.width=720\nhw.lcd.height=1600\nhw.lcd.density=320\n' >> "$cfg"
+          export QT_QPA_PLATFORM=offscreen
+          nohup "$sdk/emulator/emulator" -avd artemis-ui -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on -memory 3072 -cores 2 > "$ARTEMIS_OUT/emulator.log" 2>&1 &
+          booted=0
+          for i in $(seq 1 60); do
+            if [[ "$(timeout 10 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; then
+              booted=1
+              break
+            fi
+            sleep 5
+          done
+          if [[ "$booted" != 1 ]]; then
+            echo "::error::Emulator did not boot"
+            tail -80 "$ARTEMIS_OUT/emulator.log"
+            exit 1
+          fi
+          adb -s emulator-5554 shell input keyevent KEYCODE_WAKEUP
+          adb -s emulator-5554 shell wm dismiss-keyguard || true
+          adb -s emulator-5554 shell settings put global window_animation_scale 0
+          adb -s emulator-5554 shell settings put global transition_animation_scale 0
+          adb -s emulator-5554 shell settings put global animator_duration_scale 0
+          adb -s emulator-5554 shell settings put secure show_ime_with_hard_keyboard 1
+          adb -s emulator-5554 install -r "$APK_PATH"
+          adb -s emulator-5554 logcat -c || true
+
+      - name: Run Artemis test tasks
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${GEMINI_API_KEY:-}" ]]; then
+            echo "::error::GEMINI_API_KEY secret is not available"
+            exit 1
+          fi
+          python3 "$RUNNER_TEMP/artemis-runner.py" run
+
+      - name: Summarize verdicts and collect logs
+        if: always()
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [[ -f "$RUNNER_TEMP/artemis-runner.py" ]]; then
+            python3 "$RUNNER_TEMP/artemis-runner.py" summarize
+          else
+            echo "::error::Test runner was not prepared"
+            exit 1
+          fi
+
+      - name: Upload traces, screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: artemis-ui-tests-${{ github.run_id }}
+          path: ${{ runner.temp }}/artemis-results/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Stop emulator
+        if: always()
+        run: adb -s emulator-5554 emu kill || true
