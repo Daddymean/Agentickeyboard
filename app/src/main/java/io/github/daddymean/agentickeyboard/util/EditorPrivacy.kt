@@ -15,7 +15,7 @@ import java.util.Locale
  * [EditorInfo.privateImeOptions] (a comma-separated token ending in
  * noPersonalizedLearning); that is treated the same way.
  *
- * Metadata matching normalizes first (NFKC, invisible/format characters,
+ * Metadata matching checks original and normalized readings (NFKC, invisible/format characters,
  * Unicode whitespace, Locale.ROOT lower-case) and every scan is linear in the
  * length of the metadata. Metadata longer than [MAX_METADATA_CHARS] is treated
  * as sensitive without scanning (fail closed).
@@ -115,9 +115,62 @@ object EditorPrivacy {
         if (hasOversizedMetadata(hints)) return true
         val w = hintWords(hints)
         if (w.any { it in SENSITIVE_WORDS }) return true
-        if (SENSITIVE_PHRASES.any { p -> w.windowed(p.size).any { it == p } }) return true
+        // Single tokens can be checked against the union of readings, but a
+        // phrase must match a coherent path through metadata fields.
+        // Prefilter by the union so ordinary hints need no additional scans.
+        val candidates = SENSITIVE_PHRASES.filter { phrase -> phrase.all { it in w } }
+        if (candidates.isNotEmpty() && hasSensitivePhrase(hints.filterNotNull(), candidates)) return true
         return hints.any { it != null && it.length <= MAX_METADATA_CHARS && isExpiryFieldLabel(it) }
     }
+
+    private fun hasSensitivePhrase(hints: List<String>, candidates: List<List<String>>): Boolean {
+        // A reading is one interpretation of one field. Adjacent metadata
+        // fields can use different readings, but never concatenate alternatives
+        // of the same field: that creates words which were not adjacent.
+        // Keep only viable suffixes that are prefixes of candidate phrases.
+        // The state is bounded by the fixed phrase vocabulary (all current
+        // phrases are two words), regardless of the number of metadata fields.
+        val prefixes = candidates.flatMap { phrase ->
+            (1 until phrase.size).map { phrase.take(it) }
+        }.toSet()
+        val tailSize = candidates.maxOf { it.size } - 1
+        fun containsPhrase(tokens: List<String>): Boolean =
+            candidates.any { phrase -> tokens.windowed(phrase.size).any { it == phrase } }
+
+        var tails: Set<List<String>> = setOf(emptyList())
+        for (hint in hints) {
+            val nextTails = mutableSetOf<List<String>>()
+            for (reading in phraseReadings(hint)) {
+                if (containsPhrase(reading)) return true
+                for (tail in tails) {
+                    // A phrase that spans fields can use at most this many
+                    // leading tokens from the next field.
+                    if (tail.isNotEmpty() && containsPhrase(tail + reading.take(tailSize))) return true
+                    val tokens = tail + reading
+                    val suffix = prefixes.filter { tokens.size >= it.size && tokens.takeLast(it.size) == it }
+                        .maxByOrNull { it.size }
+                    nextTails += suffix ?: emptyList()
+                }
+            }
+            tails = nextTails
+        }
+        return false
+    }
+
+    private fun phraseReadings(raw: String): Set<List<String>> = buildSet {
+        add(phraseWords(raw, asSpace = false))
+        val invisible = hasInvisible(raw)
+        val nonAscii = hasNonAscii(raw)
+        if (invisible || nonAscii) add(phraseWords(raw, asSpace = true))
+        if (hasCompatibilitySymbol(raw)) add(phraseWords(raw, asSpace = false, separateSymbols = false))
+        if (nonAscii) {
+            add(originalAsciiWords(raw))
+            if (invisible) add(originalAsciiWords(removeInvisible(raw)))
+        }
+    }
+
+    private fun phraseWords(raw: String, asSpace: Boolean, separateSymbols: Boolean = true): List<String> =
+        tokenTexts(insertWordBoundaries(cleanCopy(raw, asSpace, separateSymbols)))
 
     /** A number field whose hint mentions a code (SMS / authenticator codes). */
     fun isOneTimeCode(inputType: Int, hints: List<String?>): Boolean =
@@ -600,6 +653,11 @@ object EditorPrivacy {
     fun privateImeOptionsRequestNoPersonalizedLearning(privateImeOptions: String?): Boolean {
         if (privateImeOptions.isNullOrBlank()) return false
         if (privateImeOptions.length > MAX_METADATA_CHARS) return true
+        // Preserve the original bounded JVM case-insensitive token comparison,
+        // e.g. dotted uppercase I can expand during lowercasing and lose a match.
+        if (privateImeOptions.split(',').any { token ->
+                token.trim().endsWith("noPersonalizedLearning", ignoreCase = true)
+            }) return true
         val cleaned = normalizeMetadata(privateImeOptions, invisibleAsSpace = false)
         return cleaned.split(',').any { token ->
             token.trim().endsWith("nopersonalizedlearning")
