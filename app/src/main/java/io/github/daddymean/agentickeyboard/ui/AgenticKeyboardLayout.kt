@@ -214,6 +214,7 @@ fun AgenticKeyboardLayout(
     val isLoading = aiPanelState == AiPanelState.Loading
     val proofreadHint by viewModel.proofreadHint.collectAsState()
     val isOfflineMode by viewModel.isOfflineMode.collectAsState()
+    val isOfflineBigramPredictEnabled by viewModel.isOfflineBigramPredictEnabled.collectAsState()
     val predictiveSuggestions by viewModel.predictiveSuggestions.collectAsState()
     val topVocabulary by viewModel.topVocabulary.collectAsState()
     // LAB-008: held as State, not read here. Reading it in this body re-ran the whole
@@ -2273,11 +2274,22 @@ fun AgenticKeyboardLayout(
                                     swipePathPoints.clear()
                                     gestureAlert = "Tap keys to type the passphrase"
                                 } else if (swipePathPoints.size > 1) {
+                                    val prevContextWord = if (isOfflineBigramPredictEnabled && !isSensitiveField) {
+                                        currentText().trimEnd().split(Regex("\\s+")).lastOrNull()?.takeIf { it.isNotEmpty() }
+                                    } else null
                                     val matches = LatencyMeter.time(LatencyMeter.Metric.SWIPE) {
-                                        SwipeToTypeEngine.getSwipeWordMatches(
-                                            swipePathPoints.toList(),
-                                            userVocabulary = topVocabulary.map { it.word }
-                                        )
+                                        if (isOfflineBigramPredictEnabled && !isSensitiveField) {
+                                            SwipeToTypeEngine.getContextualSwipeMatches(
+                                                rawPath = swipePathPoints.toList(),
+                                                userVocabulary = topVocabulary.map { it.word },
+                                                previousWord = prevContextWord
+                                            )
+                                        } else {
+                                            SwipeToTypeEngine.getSwipeWordMatches(
+                                                swipePathPoints.toList(),
+                                                userVocabulary = topVocabulary.map { it.word }
+                                            )
+                                        }
                                     }
                                     val finalWord = matches.firstOrNull()
                                     if (finalWord != null) {

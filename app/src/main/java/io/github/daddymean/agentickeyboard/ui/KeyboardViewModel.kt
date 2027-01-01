@@ -305,6 +305,14 @@ class KeyboardViewModel(
     private val _isLearningPaused = MutableStateFlow(settings?.isLearningPaused ?: false)
     val isLearningPaused = _isLearningPaused.asStateFlow()
 
+    // Wave 4B: enabled by default when backed by real KeyboardSettings; off in settings-less
+    // equivalence tests (Lab023PersonalWordsEquivalenceTest) so historical strip assertions hold.
+    private val _isOfflineBigramPredictEnabled = MutableStateFlow(settings?.isOfflineBigramPredictEnabled ?: false)
+    val isOfflineBigramPredictEnabled = _isOfflineBigramPredictEnabled.asStateFlow()
+
+    private val _isOfflineDictationEnabled = MutableStateFlow(settings?.isOfflineDictationEnabled ?: false)
+    val isOfflineDictationEnabled = _isOfflineDictationEnabled.asStateFlow()
+
     // LAB-015: opt-in typing-rhythm capture (default off).
     private val _isProsodyCaptureEnabled = MutableStateFlow(settings?.isProsodyCaptureEnabled ?: false)
     val isProsodyCaptureEnabled = _isProsodyCaptureEnabled.asStateFlow()
@@ -471,6 +479,10 @@ class KeyboardViewModel(
             KeyboardSettings.KEY_KEY_HEIGHT_SCALE -> _keyHeightScale.value = s.keyHeightScale
             KeyboardSettings.KEY_PROOFREAD -> _isProofreadEnabled.value = s.isProofreadEnabled
             KeyboardSettings.KEY_LEARNING_PAUSED -> _isLearningPaused.value = s.isLearningPaused
+            KeyboardSettings.KEY_OFFLINE_BIGRAM_PREDICT_ENABLED ->
+                _isOfflineBigramPredictEnabled.value = s.isOfflineBigramPredictEnabled
+            KeyboardSettings.KEY_OFFLINE_DICTATION_ENABLED ->
+                _isOfflineDictationEnabled.value = s.isOfflineDictationEnabled
             KeyboardSettings.KEY_PROSODY_CAPTURE -> {
                 _isProsodyCaptureEnabled.value = s.isProsodyCaptureEnabled
                 if (!s.isProsodyCaptureEnabled) {
@@ -913,7 +925,21 @@ class KeyboardViewModel(
         if (paused) {
             clearProsodyTrail()
             WordLearningQueue.discard() // LAB-016: pausing also drops counts not yet written
+            io.github.daddymean.agentickeyboard.util.OfflineNextWordPredictor.shared.clearLearnedBigrams()
         }
+    }
+
+    fun setOfflineBigramPredictEnabled(enabled: Boolean) {
+        _isOfflineBigramPredictEnabled.value = enabled
+        settings?.isOfflineBigramPredictEnabled = enabled
+        if (!enabled) {
+            io.github.daddymean.agentickeyboard.util.OfflineNextWordPredictor.shared.clearLearnedBigrams()
+        }
+    }
+
+    fun setOfflineDictationEnabled(enabled: Boolean) {
+        _isOfflineDictationEnabled.value = enabled
+        settings?.isOfflineDictationEnabled = enabled
     }
 
     /** LAB-015: "Learn typing rhythm". Turning it off erases stored rhythm and the in-memory trail. */
@@ -1178,6 +1204,9 @@ class KeyboardViewModel(
         val cleaned = rawWord.replace(NON_ALPHA_REGEX, "").lowercase()
         val previous = previousCommittedWord
         previousCommittedWord = if (cleaned.length in 2..24) cleaned else null
+        if (_isOfflineBigramPredictEnabled.value && previous != null) {
+            io.github.daddymean.agentickeyboard.util.OfflineNextWordPredictor.shared.observePair(previous, cleaned)
+        }
         // LAB-016: the gate above has just passed, so the counts are queued here and written
         // together a moment later (see WordLearningQueue) instead of two transactions per word.
         val pending = repository.queueWordLearning(
@@ -1627,11 +1656,24 @@ class KeyboardViewModel(
             activeText.last().isWhitespace() -> {
                 val previous = activeText.lastWordOrNull()
                     ?.replace(NON_ALPHA_REGEX, "")?.lowercase().orEmpty()
-                publishPredictiveSuggestions(generation, PredictionChip.unbound(if (previous.length >= 2) {
+                val personalNext = if (previous.length >= 2) {
                     repository.nextWords(previous, 3)
                 } else {
                     emptyList()
-                }))
+                }
+                val mergedNext = if (_isOfflineBigramPredictEnabled.value && !_isSensitiveField.value) {
+                    val offline = io.github.daddymean.agentickeyboard.util.OfflineNextWordPredictor.shared
+                        .predictFromContextBeforeCursor(activeText, limit = 3)
+                    val out = ArrayList<String>(3)
+                    for (w in personalNext + offline) {
+                        if (out.size >= 3) break
+                        if (out.none { it.equals(w, ignoreCase = true) }) out.add(w)
+                    }
+                    out
+                } else {
+                    personalNext
+                }
+                publishPredictiveSuggestions(generation, PredictionChip.unbound(mergedNext))
             }
             else -> {
                 val sourceWord = activeText.lastWordOrNull().orEmpty()
