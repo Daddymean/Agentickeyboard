@@ -46,7 +46,8 @@ class EditorPrivacyVariantRegressionTest {
             listOf("credit\u1d43", "\u1d43card"),
             listOf("social\u1d43", "\u1d43security"),
             listOf("verifi\u200bcation\u1d43", "\u1d43code"),
-            listOf("credit", "card")
+            listOf("credit", "card"),
+            listOf("credit\u1d43", "\uff43\uff41\uff52\uff44")
         )) {
             assertTrue(hints.toString(), EditorPrivacy.hasSensitiveHint(hints))
             assertTrue(hints.toString(), sensitive(hints))
