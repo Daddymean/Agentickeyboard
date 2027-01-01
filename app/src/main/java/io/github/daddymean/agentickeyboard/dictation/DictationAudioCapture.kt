@@ -67,6 +67,7 @@ class AndroidPcm16kRecorder(private val record: AudioRecord) : Pcm16kRecorder {
                 return null
             }
             val bufferBytes = maxOf(minBytes, DictationAudioCapture.READ_CHUNK_SAMPLES * 4 * 2)
+            var created: AudioRecord? = null
             return try {
                 val ar = AudioRecord(
                     MediaRecorder.AudioSource.VOICE_RECOGNITION,
@@ -75,6 +76,7 @@ class AndroidPcm16kRecorder(private val record: AudioRecord) : Pcm16kRecorder {
                     AudioFormat.ENCODING_PCM_FLOAT,
                     bufferBytes
                 )
+                created = ar
                 if (ar.state != AudioRecord.STATE_INITIALIZED) {
                     ar.release()
                     SafeLog.w(TAG, "AudioRecord failed to initialize")
@@ -83,6 +85,8 @@ class AndroidPcm16kRecorder(private val record: AudioRecord) : Pcm16kRecorder {
                 ar.startRecording()
                 AndroidPcm16kRecorder(ar)
             } catch (e: Exception) {
+                // startRecording() or construction failed: never leak the recorder.
+                created?.let { ar -> runCatching { ar.release() } }
                 SafeLog.w(TAG, "Failed opening AudioRecord", e)
                 null
             }
@@ -114,6 +118,9 @@ class DictationAudioCapture(
     @Volatile
     private var stopRequested = false
 
+    /** Incremented on every start, stop and cancel. A capture loop only writes while its own session is current. */
+    private var sessionGeneration = 0
+
     val capturedSampleCount: Int
         get() = synchronized(lock) { sampleCount }
 
@@ -129,20 +136,33 @@ class DictationAudioCapture(
         }
         waveformEnergy.reset()
         stopRequested = false
+        val session = synchronized(lock) {
+            sessionGeneration += 1
+            sessionGeneration
+        }
         recorder = active
         captureJob = scope.launch(Dispatchers.Default) {
             val chunk = FloatArray(READ_CHUNK_SAMPLES)
+            var endedOnItsOwn = false
             try {
                 while (isActive && !stopRequested) {
                     val read = active.read(chunk, chunk.size)
                     if (read <= 0) {
-                        if (!stopRequested) {
+                        if (!stopRequested && isCurrentSession(session)) {
                             SafeLog.w(TAG, "Audio capture ended unexpectedly")
+                            endedOnItsOwn = true
                             onInputFailed()
                         }
                         break
                     }
+                    var accepted = false
                     val shouldStopAtCap = synchronized(lock) {
+                        // stop/cancel may have run while read() was blocked. Never write a
+                        // chunk back into a buffer that was already wiped.
+                        if (stopRequested || session != sessionGeneration) {
+                            return@synchronized false
+                        }
+                        accepted = true
                         val space = (maxSamples - sampleCount).coerceAtLeast(0)
                         val take = read.coerceAtMost(space)
                         if (take > 0) {
@@ -152,30 +172,65 @@ class DictationAudioCapture(
                         }
                         sampleCount >= maxSamples
                     }
+                    if (!accepted) break
                     waveformEnergy.push(chunk, read)
                     onEnergyUpdate(waveformEnergy.snapshot())
-                    if (shouldStopAtCap) break
+                    if (shouldStopAtCap) {
+                        endedOnItsOwn = true
+                        break
+                    }
                 }
             } catch (e: Exception) {
-                if (!stopRequested) {
+                if (!stopRequested && isCurrentSession(session)) {
                     SafeLog.w(TAG, "Audio capture loop failed", e)
+                    endedOnItsOwn = true
                     onInputFailed()
                 }
             } finally {
                 chunk.fill(0f)
+                if (endedOnItsOwn) releaseEndedRecorder(active, session)
             }
         }
         return true
     }
 
-    fun stopAndDrain(): FloatArray {
+    private fun isCurrentSession(session: Int): Boolean = synchronized(lock) { session == sessionGeneration }
+
+    /** The loop hit the duration cap or a read error: close the microphone instead of leaving it open. */
+    private fun releaseEndedRecorder(active: Pcm16kRecorder, session: Int) {
+        val owned = synchronized(lock) {
+            if (session == sessionGeneration && recorder === active) {
+                recorder = null
+                true
+            } else {
+                false
+            }
+        }
+        if (owned) {
+            active.stop()
+            active.release()
+        }
+    }
+
+    /** Marks the session stopped and waits (bounded) for a read in flight to finish. */
+    private fun endSession(): Pcm16kRecorder? {
         stopRequested = true
+        synchronized(lock) { sessionGeneration += 1 }
         val active = recorder
         recorder = null
         active?.stop()
-        captureJob?.cancel()
+        val job = captureJob
         captureJob = null
+        job?.cancel()
+        if (job != null) {
+            runCatching { kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(STOP_JOIN_TIMEOUT_MS) { job.join() } } }
+        }
         active?.release()
+        return active
+    }
+
+    fun stopAndDrain(): FloatArray {
+        endSession()
         return synchronized(lock) {
             val out = FloatArray(sampleCount)
             System.arraycopy(samples, 0, out, 0, sampleCount)
@@ -187,13 +242,7 @@ class DictationAudioCapture(
     }
 
     fun cancel() {
-        stopRequested = true
-        val active = recorder
-        recorder = null
-        active?.stop()
-        captureJob?.cancel()
-        captureJob = null
-        active?.release()
+        endSession()
         synchronized(lock) {
             samples.fill(0f, 0, sampleCount)
             sampleCount = 0
@@ -213,6 +262,7 @@ class DictationAudioCapture(
     companion object {
         private const val TAG = "DictationAudio"
         const val READ_CHUNK_SAMPLES = 1365
+        private const val STOP_JOIN_TIMEOUT_MS = 1_000L
         private const val INITIAL_CAPACITY = RecordingDurationPolicy.SAMPLE_RATE_HZ * 4
     }
 }

@@ -2282,7 +2282,8 @@ fun AgenticKeyboardLayout(
                                             SwipeToTypeEngine.getContextualSwipeMatches(
                                                 rawPath = swipePathPoints.toList(),
                                                 userVocabulary = topVocabulary.map { it.word },
-                                                previousWord = prevContextWord
+                                                previousWord = prevContextWord,
+                                                gate = viewModel.currentEditorGate()
                                             )
                                         } else {
                                             SwipeToTypeEngine.getSwipeWordMatches(

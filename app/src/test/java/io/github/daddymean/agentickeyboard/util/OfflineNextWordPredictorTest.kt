@@ -20,13 +20,13 @@ class OfflineNextWordPredictorTest {
     @Test
     fun `sentence openers appear at start of input and after sentence punctuation`() {
         val predictor = OfflineNextWordPredictor()
-        val atStart = predictor.predictFromContextBeforeCursor("", limit = 4)
+        val atStart = predictor.predictFromContextBeforeCursor("", limit = 4, gate = OfflineNextWordPredictor.PROSE_GATE)
         assertEquals(listOf("I", "The", "We", "It"), atStart)
 
-        val afterPeriod = predictor.predictFromContextBeforeCursor("Done for today. ", limit = 3)
+        val afterPeriod = predictor.predictFromContextBeforeCursor("Done for today. ", limit = 3, gate = OfflineNextWordPredictor.PROSE_GATE)
         assertEquals(listOf("I", "The", "We"), afterPeriod)
 
-        val withPrefix = predictor.predictFromContextBeforeCursor("Sounds great! Th", limit = 3)
+        val withPrefix = predictor.predictFromContextBeforeCursor("Sounds great! Th", limit = 3, gate = OfflineNextWordPredictor.PROSE_GATE)
         assertTrue(withPrefix.contains("The"))
         assertTrue(withPrefix.contains("Thanks"))
     }
@@ -34,39 +34,39 @@ class OfflineNextWordPredictorTest {
     @Test
     fun `static bigrams rank expected next words and filter by prefix`() {
         val predictor = OfflineNextWordPredictor()
-        val afterThank = predictor.predictFromContextBeforeCursor("thank ", limit = 2)
+        val afterThank = predictor.predictFromContextBeforeCursor("thank ", limit = 2, gate = OfflineNextWordPredictor.PROSE_GATE)
         assertEquals("you", afterThank.first())
 
-        val afterLooking = predictor.predictFromContextBeforeCursor("looking f", limit = 3)
+        val afterLooking = predictor.predictFromContextBeforeCursor("looking f", limit = 3, gate = OfflineNextWordPredictor.PROSE_GATE)
         assertEquals("forward", afterLooking.first())
         assertTrue(afterLooking.contains("for"))
 
-        val capitalizedPrefix = predictor.predictFromContextBeforeCursor("going T", limit = 2)
+        val capitalizedPrefix = predictor.predictFromContextBeforeCursor("going T", limit = 2, gate = OfflineNextWordPredictor.PROSE_GATE)
         assertEquals("To", capitalizedPrefix.first())
     }
 
     @Test
     fun `personal bigram observation boosts user transitions and respects bounds and clear`() {
         val predictor = OfflineNextWordPredictor(maxLearnedContexts = 3, maxFollowersPerContext = 2)
-        assertTrue(predictor.observePair("project", "roadmap"))
-        assertTrue(predictor.observePair("project", "roadmap"))
-        assertTrue(predictor.observePair("project", "status"))
-        assertTrue(predictor.observePair("project", "ephemeral"))
+        assertTrue(predictor.observePair("project", "roadmap", gate = OfflineNextWordPredictor.PROSE_GATE))
+        assertTrue(predictor.observePair("project", "roadmap", gate = OfflineNextWordPredictor.PROSE_GATE))
+        assertTrue(predictor.observePair("project", "status", gate = OfflineNextWordPredictor.PROSE_GATE))
+        assertTrue(predictor.observePair("project", "ephemeral", gate = OfflineNextWordPredictor.PROSE_GATE))
 
-        val preds = predictor.predictNextWords("project", limit = 3)
+        val preds = predictor.predictNextWords("project", limit = 3, gate = OfflineNextWordPredictor.PROSE_GATE)
         assertEquals("roadmap", preds.first())
         // Follower cap of 2 keeps the higher-count "roadmap" + latest "ephemeral".
         assertEquals(2, preds.size)
 
         // LRU context eviction at cap 3.
-        assertTrue(predictor.observePair("alpha", "one"))
-        assertTrue(predictor.observePair("beta", "two"))
-        assertTrue(predictor.observePair("gamma", "three"))
+        assertTrue(predictor.observePair("alpha", "one", gate = OfflineNextWordPredictor.PROSE_GATE))
+        assertTrue(predictor.observePair("beta", "two", gate = OfflineNextWordPredictor.PROSE_GATE))
+        assertTrue(predictor.observePair("gamma", "three", gate = OfflineNextWordPredictor.PROSE_GATE))
         assertEquals(3, predictor.learnedContextCount())
 
         predictor.clearLearnedBigrams()
         assertEquals(0, predictor.learnedContextCount())
-        assertTrue(predictor.predictNextWords("project", limit = 3).isEmpty())
+        assertTrue(predictor.predictNextWords("project", limit = 3, gate = OfflineNextWordPredictor.PROSE_GATE).isEmpty())
     }
 
     @Test
@@ -124,17 +124,17 @@ class OfflineNextWordPredictorTest {
     @Test
     fun `token hygiene rejects digits secrets urls emails and self-loops`() {
         val predictor = OfflineNextWordPredictor()
-        assertFalse(predictor.observePair("code", "482910"))
-        assertFalse(predictor.observePair("user@example.com", "hello"))
-        assertFalse(predictor.observePair("https://example.com", "page"))
-        assertFalse(predictor.observePair("api", "sk_live_secret"))
-        assertFalse(predictor.observePair("same", "SAME"))
-        assertFalse(predictor.observePair("supercalifragilisticexpialidocious", "word"))
+        assertFalse(predictor.observePair("code", "482910", gate = OfflineNextWordPredictor.PROSE_GATE))
+        assertFalse(predictor.observePair("user@example.com", "hello", gate = OfflineNextWordPredictor.PROSE_GATE))
+        assertFalse(predictor.observePair("https://example.com", "page", gate = OfflineNextWordPredictor.PROSE_GATE))
+        assertFalse(predictor.observePair("api", "sk_live_secret", gate = OfflineNextWordPredictor.PROSE_GATE))
+        assertFalse(predictor.observePair("same", "SAME", gate = OfflineNextWordPredictor.PROSE_GATE))
+        assertFalse(predictor.observePair("supercalifragilisticexpialidocious", "word", gate = OfflineNextWordPredictor.PROSE_GATE))
         assertEquals(0, predictor.learnedContextCount())
 
         // Standard contraction is allowed.
-        assertTrue(predictor.observePair("don't", "worry"))
-        assertEquals("worry", predictor.predictNextWords("don't", limit = 1).first())
+        assertTrue(predictor.observePair("don't", "worry", gate = OfflineNextWordPredictor.PROSE_GATE))
+        assertEquals("worry", predictor.predictNextWords("don't", limit = 1, gate = OfflineNextWordPredictor.PROSE_GATE).first())
     }
 
     @Test
@@ -171,11 +171,13 @@ class OfflineNextWordPredictorTest {
 
         val afterI = SwipeToTypeEngine.getBestContextualSwipeWord(
             rawPath = ambiguousPath,
-            previousWord = "I"
+            previousWord = "I",
+            gate = OfflineNextWordPredictor.PROSE_GATE
         )
         val afterShe = SwipeToTypeEngine.getBestContextualSwipeWord(
             rawPath = ambiguousPath,
-            previousWord = "she"
+            previousWord = "she",
+            gate = OfflineNextWordPredictor.PROSE_GATE
         )
         assertEquals("want", afterI)
         assertEquals("went", afterShe)

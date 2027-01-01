@@ -98,11 +98,16 @@ class ParakeetAndPunctuationTest {
 
         val modelsDir = tempFolder.newFolder("models")
         File(modelsDir, "whisper_tiny.tflite").writeBytes(ByteArray(16))
-        assertNull(ParakeetDictationEngine.findSingleParakeetModel(modelsDir))
+        assertNull(ParakeetDictationEngine.findSingleParakeetModel(modelsDir, expectedSha256 = null))
 
         val parakeetFile = File(modelsDir, "parakeet_tdt_0.6b_v3_int8.tflite")
         parakeetFile.writeBytes(ByteArray(32))
-        assertEquals(parakeetFile, ParakeetDictationEngine.findSingleParakeetModel(modelsDir))
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(parakeetFile.readBytes()).joinToString("") { "%02x".format(it) }
+        // Name alone is not enough: no checksum, or a wrong one, rejects the file.
+        assertNull(ParakeetDictationEngine.findSingleParakeetModel(modelsDir, expectedSha256 = null))
+        assertNull(ParakeetDictationEngine.findSingleParakeetModel(modelsDir, expectedSha256 = "0".repeat(64)))
+        assertEquals(parakeetFile, ParakeetDictationEngine.findSingleParakeetModel(modelsDir, expectedSha256 = digest))
     }
 
     @Test

@@ -40,9 +40,14 @@ class OfflineNextWordPredictor(
         val hints: List<String?> = emptyList(),
         val privateImeOptions: String? = null,
         val packageName: String? = null,
-        val learningPaused: Boolean = false
+        val learningPaused: Boolean = false,
+        /**
+         * Extra block decided by the caller, e.g. the twin privacy block for banking or
+         * secure apps, which is not visible in the editor metadata itself.
+         */
+        val privacyBlocked: Boolean = false
     ) {
-        fun isSensitive(): Boolean = EditorPrivacy.isSensitiveEditor(
+        fun isSensitive(): Boolean = privacyBlocked || EditorPrivacy.isSensitiveEditor(
             inputType = inputType,
             imeOptions = imeOptions,
             hints = hints,
@@ -66,7 +71,7 @@ class OfflineNextWordPredictor(
     fun observePair(
         previousWord: String?,
         nextWord: String?,
-        gate: EditorGate = DEFAULT_PROSE_GATE
+        gate: EditorGate = DENY_GATE
     ): Boolean {
         if (gate.learningPaused || gate.isSensitive()) return false
         val prev = sanitizeLearnableWord(previousWord) ?: return false
@@ -114,7 +119,7 @@ class OfflineNextWordPredictor(
         currentPrefix: String = "",
         atSentenceStart: Boolean = previousWord.isNullOrBlank(),
         limit: Int = 3,
-        gate: EditorGate = DEFAULT_PROSE_GATE
+        gate: EditorGate = DENY_GATE
     ): List<String> {
         if (limit <= 0 || gate.isSensitive()) return emptyList()
         val prefixLower = currentPrefix.trim().replace('\u2019', '\'').lowercase()
@@ -172,7 +177,7 @@ class OfflineNextWordPredictor(
     fun predictFromContextBeforeCursor(
         textBeforeCursor: CharSequence?,
         limit: Int = 3,
-        gate: EditorGate = DEFAULT_PROSE_GATE
+        gate: EditorGate = DENY_GATE
     ): List<String> {
         if (gate.isSensitive()) return emptyList()
         if (textBeforeCursor.isNullOrEmpty()) {
@@ -230,7 +235,7 @@ class OfflineNextWordPredictor(
      * total swipe score wins, so callers subtract this bonus) for [candidate]
      * following [previousWord].
      */
-    fun bigramGlideBonus(previousWord: String?, candidate: String, gate: EditorGate = DEFAULT_PROSE_GATE): Float {
+    fun bigramGlideBonus(previousWord: String?, candidate: String, gate: EditorGate = DENY_GATE): Float {
         if (gate.isSensitive()) return 0f
         val cand = candidate.lowercase()
         if (previousWord.isNullOrBlank()) {
@@ -272,7 +277,7 @@ class OfflineNextWordPredictor(
         baseCandidates: List<String>,
         previousWord: String? = null,
         shortlistSize: Int = DEFAULT_GLIDE_SHORTLIST,
-        gate: EditorGate = DEFAULT_PROSE_GATE
+        gate: EditorGate = DENY_GATE
     ): List<String> {
         if (gate.isSensitive() || rawPath.isEmpty() || baseCandidates.isEmpty()) return emptyList()
         val limit = shortlistSize.coerceIn(1, MAX_GLIDE_SHORTLIST)
@@ -304,7 +309,17 @@ class OfflineNextWordPredictor(
         private const val MIN_SEGMENT_DIST = 0.35f
         private const val CORNER_ANGLE_RAD = 0.66f // ~38 degrees heading deflection
 
-        val DEFAULT_PROSE_GATE = EditorGate()
+        /**
+         * Explicit gate for a known plain-prose editor (tests and the Playground sandbox).
+         * There is deliberately no default: every caller must pass the real editor state.
+         */
+        val PROSE_GATE = EditorGate()
+
+        /**
+         * Fail-closed gate: treated as a password field, so prediction, glide rescoring
+         * and learning are all refused. Useful when the editor state is unknown.
+         */
+        val DENY_GATE = EditorGate(inputType = 0x00000081) // TYPE_CLASS_TEXT | TYPE_TEXT_VARIATION_PASSWORD
 
         private val WHITESPACE_REGEX = "\\s+".toRegex()
         private val SENTENCE_ENDERS = charArrayOf('.', '!', '?', '\n')

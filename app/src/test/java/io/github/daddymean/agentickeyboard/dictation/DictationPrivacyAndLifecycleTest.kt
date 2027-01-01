@@ -23,49 +23,49 @@ class DictationPrivacyAndLifecycleTest {
 
         assertEquals(
             DictationBlockReason.SENSITIVE_EDITOR,
-            DictationPrivacyGate.evaluate(password, 0).blockReason
+            DictationPrivacyGate.evaluate(password, 0, audioMode = 0, hasRecordPermission = true, modelStaged = true, dictationEnabled = true).blockReason
         )
         assertEquals(
             DictationBlockReason.SENSITIVE_EDITOR,
-            DictationPrivacyGate.evaluate(text, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING).blockReason
+            DictationPrivacyGate.evaluate(text, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING, audioMode = 0, hasRecordPermission = true, modelStaged = true, dictationEnabled = true).blockReason
         )
         assertEquals(
             DictationBlockReason.SENSITIVE_EDITOR,
-            DictationPrivacyGate.evaluate(text, 0, privateImeOptions = "com.example.noPersonalizedLearning").blockReason
+            DictationPrivacyGate.evaluate(text, 0, privateImeOptions = "com.example.noPersonalizedLearning", audioMode = 0, hasRecordPermission = true, modelStaged = true, dictationEnabled = true).blockReason
         )
         assertEquals(
             DictationBlockReason.SENSITIVE_EDITOR,
-            DictationPrivacyGate.evaluate(InputType.TYPE_CLASS_NUMBER, 0, hints = listOf("verification code")).blockReason
+            DictationPrivacyGate.evaluate(InputType.TYPE_CLASS_NUMBER, 0, hints = listOf("verification code"), audioMode = 0, hasRecordPermission = true, modelStaged = true, dictationEnabled = true).blockReason
         )
         assertEquals(
             DictationBlockReason.SENSITIVE_EDITOR,
-            DictationPrivacyGate.evaluate(InputType.TYPE_NULL, 0).blockReason
+            DictationPrivacyGate.evaluate(InputType.TYPE_NULL, 0, audioMode = 0, hasRecordPermission = true, modelStaged = true, dictationEnabled = true).blockReason
         )
         assertEquals(
             DictationBlockReason.SENSITIVE_EDITOR,
-            DictationPrivacyGate.evaluate(text, 0, packageName = "com.termux").blockReason
+            DictationPrivacyGate.evaluate(text, 0, packageName = "com.termux", audioMode = 0, hasRecordPermission = true, modelStaged = true, dictationEnabled = true).blockReason
         )
         assertEquals(
             DictationBlockReason.NO_MICROPHONE_OPTION,
-            DictationPrivacyGate.evaluate(text, 0, privateImeOptions = "nm").blockReason
+            DictationPrivacyGate.evaluate(text, 0, privateImeOptions = "nm", audioMode = 0, hasRecordPermission = true, modelStaged = true, dictationEnabled = true).blockReason
         )
         assertEquals(
             DictationBlockReason.NO_MICROPHONE_OPTION,
-            DictationPrivacyGate.evaluate(text, 0, privateImeOptions = "com.google.android.inputmethod.latin.noMicrophoneKey").blockReason
+            DictationPrivacyGate.evaluate(text, 0, privateImeOptions = "com.google.android.inputmethod.latin.noMicrophoneKey", audioMode = 0, hasRecordPermission = true, modelStaged = true, dictationEnabled = true).blockReason
         )
         assertEquals(
             DictationBlockReason.VOICE_CALL_ACTIVE,
-            DictationPrivacyGate.evaluate(text, 0, audioMode = 2).blockReason
+            DictationPrivacyGate.evaluate(text, 0, audioMode = 2, hasRecordPermission = true, modelStaged = true, dictationEnabled = true).blockReason
         )
         assertEquals(
             DictationBlockReason.PERMISSION_MISSING,
-            DictationPrivacyGate.evaluate(text, 0, hasRecordPermission = false).blockReason
+            DictationPrivacyGate.evaluate(text, 0, hasRecordPermission = false, audioMode = 0, modelStaged = true, dictationEnabled = true).blockReason
         )
         assertEquals(
             DictationBlockReason.MODEL_NOT_STAGED,
-            DictationPrivacyGate.evaluate(text, 0, modelStaged = false).blockReason
+            DictationPrivacyGate.evaluate(text, 0, modelStaged = false, audioMode = 0, hasRecordPermission = true, dictationEnabled = true).blockReason
         )
-        val allowed = DictationPrivacyGate.evaluate(text, 0)
+        val allowed = DictationPrivacyGate.evaluate(text, 0, audioMode = 0, hasRecordPermission = true, modelStaged = true, dictationEnabled = true)
         assertTrue(allowed.allowed)
         assertNull(allowed.blockReason)
     }
@@ -149,14 +149,15 @@ class DictationPrivacyAndLifecycleTest {
         try {
             val blocked = coordinator.start(
                 DictationSource.KEYBOARD,
-                DictationPrivacyGate.evaluate(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING),
-                scope
+                DictationPrivacyGate.evaluate(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING, audioMode = 0, hasRecordPermission = true, modelStaged = true, dictationEnabled = true),
+                scope,
+                dictationEnabled = true
             )
             assertEquals(DictationOutcome.Blocked(DictationBlockReason.SENSITIVE_EDITOR), blocked)
             assertEquals(0, openCount.get())
 
             pendingSamples = FloatArray(1_365) { 0.2f }
-            assertNull(coordinator.start(DictationSource.KEYBOARD, DictationGateResult(allowed = true), scope))
+            assertNull(coordinator.start(DictationSource.KEYBOARD, DictationGateResult(allowed = true), scope, dictationEnabled = true))
             waitForSamples(capture, 1_365)
             val shortOutcome = coordinator.stopAndTranscribe()
             assertEquals(DictationOutcome.TooShort, shortOutcome)
@@ -184,13 +185,13 @@ class DictationPrivacyAndLifecycleTest {
                 }
             )
             val fullCoord = OfflineDictationCoordinator(multiCapture, engine)
-            assertNull(fullCoord.start(DictationSource.KEYBOARD, DictationGateResult(allowed = true), scope))
+            assertNull(fullCoord.start(DictationSource.KEYBOARD, DictationGateResult(allowed = true), scope, dictationEnabled = true))
             waitForSamples(multiCapture, 8_000)
             val transcript = fullCoord.stopAndTranscribe(enablePunctuation = true)
             assertEquals(DictationOutcome.Transcript("Hello world."), transcript)
             assertEquals(DictationState.Idle, fullCoord.state.value)
 
-            assertNull(fullCoord.start(DictationSource.KEYBOARD, DictationGateResult(allowed = true), scope))
+            assertNull(fullCoord.start(DictationSource.KEYBOARD, DictationGateResult(allowed = true), scope, dictationEnabled = true))
             fullCoord.cancel()
             assertEquals(DictationState.Idle, fullCoord.state.value)
         } finally {

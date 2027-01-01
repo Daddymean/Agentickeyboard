@@ -82,9 +82,9 @@ class KeyboardSettings(context: Context) {
         get() = prefs.getBoolean(KEY_DICTATION_PUNCTUATION_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_DICTATION_PUNCTUATION_ENABLED, value).apply()
 
-    /** Offline sentence-opener + bigram next-word prediction and contextual glide rescoring (Wave 4B). */
+    /** Offline sentence-opener + bigram next-word prediction and contextual glide rescoring (Wave 4B). Off by default (opt-in). */
     var isOfflineBigramPredictEnabled: Boolean
-        get() = prefs.getBoolean(KEY_OFFLINE_BIGRAM_PREDICT_ENABLED, true)
+        get() = prefs.getBoolean(KEY_OFFLINE_BIGRAM_PREDICT_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_OFFLINE_BIGRAM_PREDICT_ENABLED, value).apply()
 
     /** Per-letter normalized tap offsets only; no typed text or raw touch history. */

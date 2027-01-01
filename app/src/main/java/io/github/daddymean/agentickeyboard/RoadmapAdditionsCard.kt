@@ -73,7 +73,12 @@ fun RoadmapAdditionsCard(
 
     val livePredictions = remember(currentSandboxText, isBigramEnabled) {
         if (!isBigramEnabled) emptyList()
-        else OfflineNextWordPredictor.shared.predictFromContextBeforeCursor(currentSandboxText, limit = 4)
+        else OfflineNextWordPredictor.shared.predictFromContextBeforeCursor(
+            currentSandboxText,
+            limit = 4,
+            // The Playground sandbox is a plain prose field inside the companion app.
+            gate = OfflineNextWordPredictor.PROSE_GATE
+        )
     }
 
     var glideProbeResult by remember { mutableStateOf<String?>(null) }
@@ -104,21 +109,25 @@ fun RoadmapAdditionsCard(
         when (selectedGateProbe) {
             "password" -> DictationPrivacyGate.evaluate(
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
-                imeOptions = 0
+                imeOptions = 0,
+                audioMode = 0, hasRecordPermission = true, modelStaged = true, dictationEnabled = true
             )
             "termux" -> DictationPrivacyGate.evaluate(
                 inputType = InputType.TYPE_NULL,
                 imeOptions = 0,
-                packageName = "com.termux"
+                packageName = "com.termux",
+                audioMode = 0, hasRecordPermission = true, modelStaged = true, dictationEnabled = true
             )
             "nm" -> DictationPrivacyGate.evaluate(
                 inputType = InputType.TYPE_CLASS_TEXT,
                 imeOptions = 0,
-                privateImeOptions = "nm"
+                privateImeOptions = "nm",
+                audioMode = 0, hasRecordPermission = true, modelStaged = true, dictationEnabled = true
             )
             else -> DictationPrivacyGate.evaluate(
                 inputType = InputType.TYPE_CLASS_TEXT,
-                imeOptions = 0
+                imeOptions = 0,
+                audioMode = 0, hasRecordPermission = true, modelStaged = true, dictationEnabled = true
             )
         }
     }
@@ -149,7 +158,7 @@ fun RoadmapAdditionsCard(
                         fontSize = 15.sp
                     )
                     Text(
-                        text = "Live On-Device Parakeet NPU, Punct & Contextual Glide/Bigram",
+                        text = "Parakeet Dictation Scaffold (no model or decoder yet), Punct & Contextual Glide/Bigram",
                         color = colors.textSecondary,
                         fontSize = 11.sp
                     )
@@ -228,12 +237,14 @@ fun RoadmapAdditionsCard(
                         val afterI = SwipeToTypeEngine.getBestContextualSwipeWord(
                             rawPath = path,
                             userVocabulary = listOf("want", "went"),
-                            previousWord = "I"
+                            previousWord = "I",
+                            gate = OfflineNextWordPredictor.PROSE_GATE
                         )
                         val afterShe = SwipeToTypeEngine.getBestContextualSwipeWord(
                             rawPath = path,
                             userVocabulary = listOf("want", "went"),
-                            previousWord = "she"
+                            previousWord = "she",
+                            gate = OfflineNextWordPredictor.PROSE_GATE
                         )
                         glideProbeResult = "Ambiguous w-(a/e)-n-t swipe -> after 'I': \"$afterI\" | after 'she': \"$afterShe\""
                     },

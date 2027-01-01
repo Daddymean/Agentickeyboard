@@ -167,9 +167,9 @@ dependencies {
   implementation(libs.litertlm.android) {
     exclude(group = "org.jetbrains.kotlin", module = "kotlin-reflect")
   }
-  // LiteRT 2.4.2 + Google Tensor NPU runtime (Apache-2.0) for single-engine on-device Parakeet dictation.
-  implementation(libs.litert)
-  implementation(libs.litert.npu.runtime.google.tensor)
+  // LiteRT 2.4.2 and the Google Tensor NPU runtime are deferred until a real Parakeet decoder exists.
+  // LiteRT pulled in proprietary Google Play delivery libraries and FOREGROUND_SERVICE_DATA_SYNC,
+  // and the Tensor runtime ships under redistribution-restricted terms (PR #274 review).
   implementation(libs.moshi.core)
   // KEYBOARD-048: SQLCipher 4 (BSD-3-Clause, Zetetic LLC) encrypts agentic_keyboard_database
   // with a random key wrapped by the Android Keystore; see db/KeyboardDbCrypto.kt.

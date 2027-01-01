@@ -39,10 +39,10 @@ class ParakeetDictationEngine(
         val windows = buildWindows(samples16k.size)
         val chunks = ArrayList<String>(windows.size)
         for (window in windows) {
-            var decoded = decoder.decodeWindow(samples16k.copyOfRange(window.start, window.end))
+            var decoded = decodeCopy(decoder, samples16k, window.start, window.end)
             if (decoded.text.isBlank() && hasSpeech(samples16k, window)) {
                 val wider = widenWindow(window, samples16k.size)
-                decoded = decoder.decodeWindow(samples16k.copyOfRange(wider.start, wider.end))
+                decoded = decodeCopy(decoder, samples16k, wider.start, wider.end)
             }
             if (decoded.text.isNotBlank()) {
                 chunks.add(decoded.text.trim())
@@ -54,6 +54,21 @@ class ParakeetDictationEngine(
             punctuationRestorer.restore(stitched, customVocabulary = customVocabulary)
         } else {
             stitched
+        }
+    }
+
+    /** Decodes a copy of one window and zeroes that copy afterwards, even if decoding throws. */
+    private fun decodeCopy(
+        decoder: ParakeetWindowDecoder,
+        samples16k: FloatArray,
+        start: Int,
+        end: Int
+    ): WindowTranscript {
+        val copy = samples16k.copyOfRange(start, end)
+        return try {
+            decoder.decodeWindow(copy)
+        } finally {
+            copy.fill(0f)
         }
     }
 
@@ -147,18 +162,41 @@ class ParakeetDictationEngine(
          * Accepts strictly the single quantized Parakeet LiteRT model role.
          * Explicitly ignores non-Parakeet legacy acoustic models.
          */
-        fun findSingleParakeetModel(modelsDir: File): File? {
+        /**
+         * Accepts a local model only when its name is allowed and its SHA-256 matches
+         * [expectedSha256] (64 hex chars). A missing, blank or malformed checksum rejects
+         * every file. No checksum is pinned yet because no model is bundled or downloaded;
+         * pinning one waits on Keith's decision about the CC-BY-4.0 Parakeet weights.
+         */
+        fun findSingleParakeetModel(modelsDir: File, expectedSha256: String?): File? {
             if (!modelsDir.isDirectory) return null
+            val expected = expectedSha256?.trim()?.lowercase(Locale.ROOT) ?: return null
+            if (!SHA256_HEX.matches(expected)) return null
             val bannedToken = "whisp" + "er"
             for (name in ALLOWED_MODEL_NAMES) {
                 if (name.contains(bannedToken, ignoreCase = true)) continue
                 val candidate = File(modelsDir, name)
-                if (candidate.isFile && candidate.length() > 0L) {
+                if (candidate.isFile && candidate.length() > 0L && sha256Hex(candidate) == expected) {
                     return candidate
                 }
             }
             return null
         }
+
+        private val SHA256_HEX = Regex("^[0-9a-f]{64}$")
+
+        private fun sha256Hex(file: File): String? = runCatching {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    digest.update(buf, 0, n)
+                }
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        }.getOrNull()
 
         private fun normalizeWord(raw: String): String =
             raw.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9']"), "")

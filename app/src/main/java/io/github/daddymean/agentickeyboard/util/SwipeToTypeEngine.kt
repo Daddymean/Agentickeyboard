@@ -348,7 +348,7 @@ object SwipeToTypeEngine {
         userVocabulary: List<String> = emptyList(),
         previousWord: String? = null,
         predictor: OfflineNextWordPredictor = OfflineNextWordPredictor.shared,
-        gate: OfflineNextWordPredictor.EditorGate = OfflineNextWordPredictor.DEFAULT_PROSE_GATE
+        gate: OfflineNextWordPredictor.EditorGate = OfflineNextWordPredictor.DENY_GATE
     ): List<String> {
         if (gate.isSensitive()) return emptyList()
         val base = getSwipeWordMatches(rawPath, userVocabulary)
@@ -367,7 +367,7 @@ object SwipeToTypeEngine {
         userVocabulary: List<String> = emptyList(),
         previousWord: String? = null,
         predictor: OfflineNextWordPredictor = OfflineNextWordPredictor.shared,
-        gate: OfflineNextWordPredictor.EditorGate = OfflineNextWordPredictor.DEFAULT_PROSE_GATE
+        gate: OfflineNextWordPredictor.EditorGate = OfflineNextWordPredictor.DENY_GATE
     ): String? = getContextualSwipeMatches(rawPath, userVocabulary, previousWord, predictor, gate).firstOrNull()
 
     private fun distance(x1: Float, y1: Float, x2: Float, y2: Float): Float {

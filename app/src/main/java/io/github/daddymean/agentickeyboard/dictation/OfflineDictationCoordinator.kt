@@ -29,11 +29,24 @@ class OfflineDictationCoordinator(
     @Volatile
     private var startPending = false
 
+    private val lock = Any()
+
+    /** Bumped by [cancel] so a transcription that finishes after a cancel is discarded. */
+    private var sessionGeneration = 0
+
+    /**
+     * [dictationEnabled] is the user's offline-dictation setting, which defaults to off.
+     * It is required so a caller cannot start capture without checking it.
+     */
     fun start(
         source: DictationSource,
         gate: DictationGateResult,
-        scope: CoroutineScope
+        scope: CoroutineScope,
+        dictationEnabled: Boolean
     ): DictationOutcome? {
+        if (!dictationEnabled) {
+            return DictationOutcome.Blocked(DictationBlockReason.DICTATION_DISABLED)
+        }
         if (!gate.allowed) {
             return DictationOutcome.Blocked(gate.blockReason ?: DictationBlockReason.SENSITIVE_EDITOR)
         }
@@ -70,9 +83,10 @@ class OfflineDictationCoordinator(
             return DictationOutcome.Busy
         }
         _state.value = DictationState.Transcribing
+        val session = synchronized(lock) { sessionGeneration }
         val pcm = audioCapture.stopAndDrain()
         return try {
-            if (!RecordingDurationPolicy.canTranscribe(pcm.size)) {
+            val outcome = if (!RecordingDurationPolicy.canTranscribe(pcm.size)) {
                 DictationOutcome.TooShort
             } else {
                 val text = engine.transcribe(
@@ -82,12 +96,15 @@ class OfflineDictationCoordinator(
                 ).trim()
                 if (text.isEmpty()) DictationOutcome.Empty else DictationOutcome.Transcript(text)
             }
+            if (synchronized(lock) { session != sessionGeneration }) DictationOutcome.Cancelled else outcome
         } catch (e: Exception) {
             SafeLog.w(TAG, "Offline dictation transcription failed", e)
-            DictationOutcome.Empty
+            if (synchronized(lock) { session != sessionGeneration }) DictationOutcome.Cancelled else DictationOutcome.Empty
         } finally {
             pcm.fill(0f)
-            _state.value = DictationState.Idle
+            if (synchronized(lock) { session == sessionGeneration }) {
+                _state.value = DictationState.Idle
+            }
         }
     }
 
@@ -112,6 +129,7 @@ class OfflineDictationCoordinator(
     }
 
     fun cancel() {
+        synchronized(lock) { sessionGeneration += 1 }
         audioCapture.cancel()
         _state.value = DictationState.Idle
     }

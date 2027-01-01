@@ -35,7 +35,3 @@
 # JNI native methods/callbacks intact under R8 shrinking/obfuscation.
 -keep class com.google.ai.edge.litertlm.** { *; }
 -dontwarn com.google.ai.edge.litertlm.**
-
-# LiteRT 2.4.2 + Google Tensor NPU runtime (Apache-2.0)
--keep class com.google.ai.edge.litert.** { *; }
--dontwarn com.google.ai.edge.litert.**

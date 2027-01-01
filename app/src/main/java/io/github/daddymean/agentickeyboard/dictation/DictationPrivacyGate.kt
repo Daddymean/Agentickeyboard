@@ -7,7 +7,8 @@ enum class DictationBlockReason {
     NO_MICROPHONE_OPTION,
     VOICE_CALL_ACTIVE,
     PERMISSION_MISSING,
-    MODEL_NOT_STAGED
+    MODEL_NOT_STAGED,
+    DICTATION_DISABLED
 }
 
 data class DictationGateResult(
@@ -39,10 +40,15 @@ object DictationPrivacyGate {
         hints: List<String?> = emptyList(),
         privateImeOptions: String? = null,
         packageName: String? = null,
-        audioMode: Int = 0,
-        hasRecordPermission: Boolean = true,
-        modelStaged: Boolean = true
+        audioMode: Int,
+        hasRecordPermission: Boolean,
+        modelStaged: Boolean,
+        dictationEnabled: Boolean
     ): DictationGateResult {
+        // The user's offline-dictation setting is off by default and is enforced here.
+        if (!dictationEnabled) {
+            return DictationGateResult(allowed = false, blockReason = DictationBlockReason.DICTATION_DISABLED)
+        }
         if (EditorPrivacy.isSensitiveEditor(inputType, imeOptions, hints, privateImeOptions, packageName)) {
             return DictationGateResult(allowed = false, blockReason = DictationBlockReason.SENSITIVE_EDITOR)
         }

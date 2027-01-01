@@ -422,6 +422,7 @@ class KeyboardViewModel(
     private var activeAppPackage: String? = null
     private var activeAppLabel: String = ""
     private var previousCommittedWord: String? = null
+    private var previousOfflineLearnableWord: String? = null
     private var pendingUndo: AutoCorrectionUndo? = null
     private var pendingAiUndo: AiApplyUndo? = null
     private val correctionReverts = mutableMapOf<String, Int>()
@@ -478,9 +479,18 @@ class KeyboardViewModel(
             }
             KeyboardSettings.KEY_KEY_HEIGHT_SCALE -> _keyHeightScale.value = s.keyHeightScale
             KeyboardSettings.KEY_PROOFREAD -> _isProofreadEnabled.value = s.isProofreadEnabled
-            KeyboardSettings.KEY_LEARNING_PAUSED -> _isLearningPaused.value = s.isLearningPaused
-            KeyboardSettings.KEY_OFFLINE_BIGRAM_PREDICT_ENABLED ->
+            KeyboardSettings.KEY_LEARNING_PAUSED -> {
+                _isLearningPaused.value = s.isLearningPaused
+                if (s.isLearningPaused) {
+                    io.github.daddymean.agentickeyboard.util.OfflineNextWordPredictor.shared.clearLearnedBigrams()
+                }
+            }
+            KeyboardSettings.KEY_OFFLINE_BIGRAM_PREDICT_ENABLED -> {
                 _isOfflineBigramPredictEnabled.value = s.isOfflineBigramPredictEnabled
+                if (!s.isOfflineBigramPredictEnabled) {
+                    io.github.daddymean.agentickeyboard.util.OfflineNextWordPredictor.shared.clearLearnedBigrams()
+                }
+            }
             KeyboardSettings.KEY_OFFLINE_DICTATION_ENABLED ->
                 _isOfflineDictationEnabled.value = s.isOfflineDictationEnabled
             KeyboardSettings.KEY_PROSODY_CAPTURE -> {
@@ -768,6 +778,26 @@ class KeyboardViewModel(
 
     private var editorInputType = 0
     private var editorImeOptions = 0
+    private var editorHints: List<String?> = emptyList()
+    private var editorPrivateImeOptions: String? = null
+    private var twinPrivacyBlocked = false
+
+    /**
+     * Snapshot of the current editor for [OfflineNextWordPredictor]'s own privacy re-check.
+     * Before any editor has started, inputType is 0 (TYPE_NULL), which is treated as a
+     * terminal and therefore denied. The twin privacy block is carried separately because
+     * it is not part of the editor metadata.
+     */
+    fun currentEditorGate(): io.github.daddymean.agentickeyboard.util.OfflineNextWordPredictor.EditorGate =
+        io.github.daddymean.agentickeyboard.util.OfflineNextWordPredictor.EditorGate(
+            inputType = editorInputType,
+            imeOptions = editorImeOptions,
+            hints = editorHints,
+            privateImeOptions = editorPrivateImeOptions,
+            packageName = activeAppPackage,
+            learningPaused = _isLearningPaused.value,
+            privacyBlocked = twinPrivacyBlocked || _isSensitiveField.value
+        )
 
     /**
      * Tone mirror hint for Keith's own draft: null unless the opt-in toggle is on and the
@@ -814,9 +844,13 @@ class KeyboardViewModel(
         haggleEditorSensitive = _isSensitiveField.value
         editorInputType = inputType
         editorImeOptions = imeOptions
+        editorHints = hints
+        editorPrivateImeOptions = privateImeOptions
+        twinPrivacyBlocked = false
         activeAppPackage = packageName
         activeAppLabel = appLabel
         previousCommittedWord = null
+        previousOfflineLearnableWord = null
         pendingUndo = null
         // The proofread's clean-text memory never carries over to another editor.
         proofreadCleanText = null
@@ -848,6 +882,7 @@ class KeyboardViewModel(
      * for AI as well as for twin capture.
      */
     fun applyTwinPrivacyBlock(blocked: Boolean) {
+        twinPrivacyBlocked = blocked
         if (blocked) _isSensitiveField.value = true
         GeminiManager.privacyBlocked = _isSensitiveField.value
         haggleEditorSensitive = _isSensitiveField.value
@@ -1194,18 +1229,33 @@ class KeyboardViewModel(
     /** LAB-007: a quick answer was picked. Nothing is learned; it also ends the bigram chain. */
     fun onQuickAnswerCommitted() {
         previousCommittedWord = null
+        previousOfflineLearnableWord = null
     }
 
     fun onWordCommitted(rawWord: String) {
         if (!isLearningAllowed()) {
             previousCommittedWord = null
+            previousOfflineLearnableWord = null
             return
         }
         val cleaned = rawWord.replace(NON_ALPHA_REGEX, "").lowercase()
         val previous = previousCommittedWord
         previousCommittedWord = if (cleaned.length in 2..24) cleaned else null
-        if (_isOfflineBigramPredictEnabled.value && previous != null) {
-            io.github.daddymean.agentickeyboard.util.OfflineNextWordPredictor.shared.observePair(previous, cleaned)
+        if (_isOfflineBigramPredictEnabled.value) {
+            // Run token hygiene on the original word, before non-letters are stripped, so
+            // digits, emails and URLs are rejected instead of becoming plain letter strings.
+            // A rejected word also ends the offline chain so it cannot bridge two learned words.
+            // The offline chain is tracked separately so stored vocabulary/bigram learning is unchanged.
+            val learnable = io.github.daddymean.agentickeyboard.util.OfflineNextWordPredictor
+                .sanitizeLearnableWord(rawWord)
+            val previousOffline = previousOfflineLearnableWord
+            previousOfflineLearnableWord = learnable
+            if (learnable != null && previousOffline != null) {
+                io.github.daddymean.agentickeyboard.util.OfflineNextWordPredictor.shared
+                    .observePair(previousOffline, learnable, currentEditorGate())
+            }
+        } else {
+            previousOfflineLearnableWord = null
         }
         // LAB-016: the gate above has just passed, so the counts are queued here and written
         // together a moment later (see WordLearningQueue) instead of two transactions per word.
@@ -1663,7 +1713,7 @@ class KeyboardViewModel(
                 }
                 val mergedNext = if (_isOfflineBigramPredictEnabled.value && !_isSensitiveField.value) {
                     val offline = io.github.daddymean.agentickeyboard.util.OfflineNextWordPredictor.shared
-                        .predictFromContextBeforeCursor(activeText, limit = 3)
+                        .predictFromContextBeforeCursor(activeText, limit = 3, gate = currentEditorGate())
                     val out = ArrayList<String>(3)
                     for (w in personalNext + offline) {
                         if (out.size >= 3) break
@@ -2348,6 +2398,7 @@ class KeyboardViewModel(
             repository.clearBigrams()
             repository.clearProsody()
             clearProsodyTrail()
+            io.github.daddymean.agentickeyboard.util.OfflineNextWordPredictor.shared.clearLearnedBigrams()
         }
     }
 
