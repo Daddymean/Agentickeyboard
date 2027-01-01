@@ -32,6 +32,17 @@ object EditorPrivacy {
      */
     const val MAX_METADATA_CHARS = 512
 
+    /** Constant stand-in for oversized metadata; every classifier treats it as sensitive. */
+    internal val OVERSIZED_METADATA: String = "x".repeat(MAX_METADATA_CHARS + 1)
+
+    /** Copies field metadata only after checking its length, so oversized input is never copied. */
+    fun boundedMetadata(value: CharSequence?): String? {
+        if (value == null) return null
+        if (value.length > MAX_METADATA_CHARS) return OVERSIZED_METADATA
+        val text = value.toString()
+        return if (text.length > MAX_METADATA_CHARS) OVERSIZED_METADATA else text
+    }
+
     fun isSensitiveEditor(inputType: Int, imeOptions: Int): Boolean =
         isPasswordInputType(inputType) || requestsNoPersonalizedLearning(imeOptions)
 
@@ -134,7 +145,9 @@ object EditorPrivacy {
     internal fun isInvisibleCodePoint(cp: Int): Boolean =
         cp in 0x200B..0x200F ||
             cp in 0x2060..0x2064 ||
-            cp in 0x2066..0x2069 ||
+            cp in 0x2066..0x206F ||
+            cp == 0x0000 ||
+            cp in 0x1D173..0x1D17A ||
             cp in 0x202A..0x202E ||
             cp == 0xFEFF || cp == 0x00AD || cp == 0x061C || cp == 0x034F ||
             cp in 0x180B..0x180E ||
@@ -148,8 +161,57 @@ object EditorPrivacy {
         cp == 0xA0 || cp in 0x2000..0x200A || cp == 0x202F || cp == 0x205F || cp == 0x3000 ||
             Character.isWhitespace(cp) || Character.isSpaceChar(cp)
 
-    private fun cleanCopy(raw: String, invisibleAsSpace: Boolean): String {
-        val nfkc = Normalizer.normalize(raw, Normalizer.Form.NFKC)
+    /** Compatibility symbols such as ①, ¹ and ™, which NFKC turns into letters or digits. */
+    private fun isCompatibilitySymbol(cp: Int): Boolean {
+        if (cp < 0x80) return false
+        return when (Character.getType(cp).toByte()) {
+            Character.OTHER_NUMBER, Character.LETTER_NUMBER,
+            Character.OTHER_SYMBOL, Character.MATH_SYMBOL,
+            Character.MODIFIER_SYMBOL, Character.CURRENCY_SYMBOL -> true
+            else -> false
+        }
+    }
+
+    private fun hasCompatibilitySymbol(raw: String): Boolean {
+        var i = 0
+        while (i < raw.length) {
+            val cp = raw.codePointAt(i)
+            i += Character.charCount(cp)
+            if (isCompatibilitySymbol(cp)) return true
+        }
+        return false
+    }
+
+    /**
+     * Surrounds compatibility symbols with spaces before NFKC, so "password①"
+     * becomes "password 1" and "Pay now™" becomes "Pay now TM" instead of
+     * joining the expansion to the adjacent word. Linear.
+     */
+    private fun separateCompatibilitySymbols(raw: String): String {
+        if (!hasCompatibilitySymbol(raw)) return raw
+        val sb = StringBuilder(raw.length + 8)
+        var i = 0
+        while (i < raw.length) {
+            val cp = raw.codePointAt(i)
+            i += Character.charCount(cp)
+            if (isCompatibilitySymbol(cp)) {
+                val symbol = String(Character.toChars(cp))
+                val expanded = Normalizer.normalize(symbol, Normalizer.Form.NFKC)
+                if (expanded != symbol) {
+                    sb.append(' ').append(expanded).append(' ')
+                } else {
+                    sb.appendCodePoint(cp)
+                }
+            } else {
+                sb.appendCodePoint(cp)
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun cleanCopy(raw: String, invisibleAsSpace: Boolean, separateSymbols: Boolean = true): String {
+        val source = if (separateSymbols) separateCompatibilitySymbols(raw) else raw
+        val nfkc = Normalizer.normalize(source, Normalizer.Form.NFKC)
         val sb = StringBuilder(nfkc.length)
         var i = 0
         while (i < nfkc.length) {
@@ -178,9 +240,56 @@ object EditorPrivacy {
     internal fun normalizeMetadata(raw: String, invisibleAsSpace: Boolean): String =
         cleanCopy(raw, invisibleAsSpace).lowercase(Locale.ROOT).replace('\u0131', 'i')
 
-    private val CAMEL_BOUNDARY_1 = Regex("([a-z0-9])([A-Z])")
-    private val CAMEL_BOUNDARY_2 = Regex("([A-Z]+)([A-Z][a-z])")
-    private val NON_WORD = Regex("[^a-z0-9]+")
+    private fun lower(c: Char) = c in 'a'..'z'
+    private fun upper(c: Char) = c in 'A'..'Z'
+    private fun digit(c: Char) = c in '0'..'9'
+
+    /**
+     * Linear scan that inserts a space at camelCase, acronym and letter/digit
+     * boundaries, before lower-casing: payNow -> pay Now, PINCode -> PIN Code,
+     * payNow2 -> pay Now 2.
+     */
+    internal fun insertWordBoundaries(text: CharSequence): String {
+        val sb = StringBuilder(text.length + 8)
+        for (i in text.indices) {
+            val c = text[i]
+            if (i > 0) {
+                val prev = text[i - 1]
+                val camel = upper(c) && (lower(prev) || digit(prev))
+                val acronym = upper(c) && upper(prev) && i + 1 < text.length && lower(text[i + 1])
+                val alphanumeric = (digit(prev) && (lower(c) || upper(c))) ||
+                    (digit(c) && (lower(prev) || upper(prev)))
+                if (camel || acronym || alphanumeric) sb.append(' ')
+            }
+            // Underscores and hyphens, like other punctuation, separate words.
+            sb.append(if (c == '_' || c == '-') ' ' else c)
+        }
+        return sb.toString()
+    }
+
+    /** Lower-cased ASCII letter/digit runs plus their offsets. Linear, no regex. */
+    private fun tokenize(text: String): List<Token> {
+        val out = ArrayList<Token>()
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (lower(c) || digit(c)) {
+                val start = i
+                while (i < text.length && (lower(text[i]) || digit(text[i]))) i++
+                out += Token(text.substring(start, i), start, i)
+            } else {
+                i++
+            }
+        }
+        return out
+    }
+
+    private class Token(val text: String, val start: Int, val end: Int)
+
+    private fun lowerCopy(text: String): String =
+        text.lowercase(Locale.ROOT).replace('\u0131', 'i')
+
+    private fun tokenTexts(text: String): List<String> = tokenize(lowerCopy(text)).map { it.text }
 
     /**
      * Splits camelCase, snake_case, kebab-case and spaces into lower-case words.
@@ -192,17 +301,23 @@ object EditorPrivacy {
         if (raw.length > MAX_METADATA_CHARS) return emptyList()
         val removed = wordsWithInvisible(raw, asSpace = false)
         val separated = wordsWithInvisible(raw, asSpace = true)
-        return if (removed == separated) removed else removed + separated
+        var result = if (removed == separated) removed else removed + separated
+        // Also keep symbols joined as NFKC produced them, so words written entirely
+        // in circled or other compatibility letters are still recognised.
+        if (hasCompatibilitySymbol(raw)) {
+            val joined = wordsWithInvisible(raw, asSpace = false, separateSymbols = false)
+            if (joined != removed) result = result + joined
+        }
+        return result
     }
 
-    private fun wordsWithInvisible(raw: String, asSpace: Boolean): List<String> =
-        cleanCopy(raw, asSpace)
-            .replace(CAMEL_BOUNDARY_1, "$1 $2")
-            .replace(CAMEL_BOUNDARY_2, "$1 $2")
-            .lowercase(Locale.ROOT)
-            .replace('\u0131', 'i')
-            .split(NON_WORD)
-            .filter { it.isNotEmpty() }
+    private fun wordsWithInvisible(raw: String, asSpace: Boolean, separateSymbols: Boolean = true): List<String> {
+        val cleaned = cleanCopy(raw, asSpace, separateSymbols)
+        val split = tokenTexts(insertWordBoundaries(cleaned))
+        // Preserve mixed letter/digit tokens such as cvv2, cvn2 and 2fa.
+        val mixed = tokenTexts(cleaned).filter { t -> t.any(::digit) && t.any(::lower) }
+        return if (mixed.isEmpty()) split else split + mixed
+    }
 
     private val SENSITIVE_WORDS = setOf(
         "password", "passwd", "passcode", "passphrase", "pin", "otp", "totp", "cvv", "cvc", "csc",
@@ -256,40 +371,30 @@ object EditorPrivacy {
             if (hint.isBlank()) continue
             if (paymentIn(hint, invisibleAsSpace = false)) return true
             if (paymentIn(hint, invisibleAsSpace = true)) return true
+            if (hasCompatibilitySymbol(hint) &&
+                paymentIn(hint, invisibleAsSpace = false, separateSymbols = false)
+            ) return true
         }
         return false
     }
 
-    private fun paymentIn(hint: String, invisibleAsSpace: Boolean): Boolean {
-        val text = normalizeMetadata(hint, invisibleAsSpace)
-        val tokens = tokenize(text)
+    private fun paymentIn(hint: String, invisibleAsSpace: Boolean, separateSymbols: Boolean = true): Boolean {
+        val cleaned = cleanCopy(hint, invisibleAsSpace, separateSymbols)
+        val text = lowerCopy(cleaned)
+        val segmented = lowerCopy(insertWordBoundaries(cleaned))
+        val tokens = tokenize(segmented)
         if (PAYMENT_ACTION_PHRASES.any { containsPhrase(tokens, it) }) return true
-        if (containsSpacedLettersPhrase(tokens, text)) return true
+        // Exact run-together phrases only: "paynow" matches, "prepaynow" does not.
+        if (tokens.any { it.text in PAYMENT_ACTION_PHRASES_COMPACT }) return true
+        val originalTokens = tokenize(text)
+        if (containsSpacedLettersPhrase(originalTokens, text)) return true
         // Chinese phrases are not space-delimited: substring match on the text without spaces.
         val compact = text.replace(" ", "")
         if (CHINESE_PAYMENT_PHRASES.any { compact.contains(it) }) return true
         val hasChargeTerm = CHARGE_CONTEXT_PHRASES.any { containsPhrase(tokens, it) } ||
+            tokens.any { it.text in CHARGE_CONTEXT_COMPACT } ||
             CHINESE_CHARGE_TERMS.any { compact.contains(it) }
         return hasChargeTerm && containsCurrencyAmount(text)
-    }
-
-    private class Token(val text: String, val start: Int, val end: Int)
-
-    /** Maximal runs of ASCII letters/digits, with offsets in [text]. Linear. */
-    private fun tokenize(text: String): List<Token> {
-        val out = ArrayList<Token>()
-        var i = 0
-        while (i < text.length) {
-            val c = text[i]
-            if (c in 'a'..'z' || c in '0'..'9') {
-                val start = i
-                while (i < text.length && (text[i] in 'a'..'z' || text[i] in '0'..'9')) i++
-                out += Token(text.substring(start, i), start, i)
-            } else {
-                i++
-            }
-        }
-        return out
     }
 
     private fun containsPhrase(tokens: List<Token>, phrase: List<String>): Boolean {
@@ -370,8 +475,7 @@ object EditorPrivacy {
                 while (e < n && isAsciiDigit(text[e])) e++
                 if (e + 1 < n && text[e] == '.' && isAsciiDigit(text[e + 1])) {
                     e++
-                    var d = 0
-                    while (e < n && isAsciiDigit(text[e]) && d < 2) { e++; d++ }
+                    while (e < n && isAsciiDigit(text[e])) e++
                 }
                 var k = e
                 while (k < n && text[k] == ' ') k++
@@ -393,6 +497,7 @@ object EditorPrivacy {
     private val CHARGE_CONTEXT_PHRASES = listOf(
         "total due", "amount due", "order total", "charge", "charged", "charges", "payment"
     ).map { it.split(' ') }
+    private val CHARGE_CONTEXT_COMPACT = CHARGE_CONTEXT_PHRASES.map { it.joinToString("") }.toSet()
     private val CHINESE_CHARGE_TERMS = listOf(
         "\u4ed8\u6b3e", "\u5e94\u4ed8\u6b3e", "\u5b9e\u4ed8\u6b3e", "\u5408\u8ba1", "\u652f\u4ed8"
     )
@@ -400,8 +505,8 @@ object EditorPrivacy {
         "pay now", "confirm payment", "authorize payment", "place order",
         "complete purchase", "buy now", "one click buy", "send money",
         "wire transfer", "confirm transfer", "submit payment", "apple pay", "google pay"
-    ).map { it.split(NON_WORD).filter { w -> w.isNotEmpty() } }
-    private val PAYMENT_ACTION_PHRASES_COMPACT = PAYMENT_ACTION_PHRASES.map { it.joinToString("") }
+    ).map { tokenTexts(it) }
+    private val PAYMENT_ACTION_PHRASES_COMPACT = PAYMENT_ACTION_PHRASES.map { it.joinToString("") }.toSet()
     private val CHINESE_PAYMENT_PHRASES = listOf(
         "\u7acb\u5373\u4ed8\u6b3e", "\u786e\u8ba4\u652f\u4ed8", "\u7acb\u5373\u652f\u4ed8", "\u53bb\u4ed8\u6b3e",
         "\u514d\u5bc6\u652f\u4ed8", "\u786e\u8ba4\u8f6c\u8d26", "\u7acb\u5373\u8d2d\u4e70"
