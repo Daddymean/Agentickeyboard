@@ -91,7 +91,8 @@ jobs:
       - name: Name release artifact
         id: release
         run: |
-          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+          # ABI splits: release APKs are app-arm64-v8a-release[-unsigned].apk (+ x86_64 split).
+          if ls app/build/outputs/apk/release/app-arm64-v8a-release.apk >/dev/null 2>&1; then
             echo "artifact=app-release" >> "$GITHUB_OUTPUT"
           else
             echo "artifact=app-release-unsigned" >> "$GITHUB_OUTPUT"
@@ -103,13 +104,13 @@ jobs:
         continue-on-error: true
         run: |
           APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
-          for apk in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/*.apk; do
+          for apk in app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk; do
             echo "== $apk"
             "$APKSIGNER" verify --print-certs "$apk" | grep -E "certificate (DN|SHA-256)" || echo "   not signed: cannot be installed"
           done
 
-      # abiFilters keep the historic app-debug / app-release artifact names.
-      # Release is arm64-v8a only; debug is arm64-v8a + x86_64 for the emulator.
+      # ABI splits write app-<abi>-<buildType>.apk. arm64-v8a is the phone APK;
+      # x86_64 is kept for emulator testing.
       - name: Show APK sizes and ABIs
         run: |
           python3 - <<'PY'
@@ -157,7 +158,7 @@ jobs:
           BUILD_EVENT: ${{ github.event_name }}
           CANDIDATE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: >-
-          python3 tools/build_manifest.py app/build/outputs/apk/debug/app-debug.apk
+          python3 tools/build_manifest.py app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
           --commit "$CANDIDATE_SHA" --run-url "$CANDIDATE_RUN_URL"
           --head-sha "$PR_HEAD_SHA" --base-sha "$PR_BASE_SHA" --event "$BUILD_EVENT"
           --output app/build/outputs/apk/debug/build-manifest.json
@@ -167,8 +168,16 @@ jobs:
         with:
           name: app-debug
           path: |
-            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
             app/build/outputs/apk/debug/build-manifest.json
+          if-no-files-found: error
+
+      # Emulator builds need x86_64 native libs, which the arm64 phone APK no longer carries.
+      - name: Upload x86_64 debug APK for emulator testing
+        uses: actions/upload-artifact@v6
+        with:
+          name: app-debug-x86_64
+          path: app/build/outputs/apk/debug/app-x86_64-debug.apk
           if-no-files-found: error
 
       - name: Upload context-app debug APK
