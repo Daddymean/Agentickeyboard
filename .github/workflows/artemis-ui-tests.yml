@@ -2,6 +2,10 @@
 name: ARTEMIS UI tests
 
 on:
+  pull_request:
+    branches: [main]
+    types: [synchronize]
+    paths: ['.github/workflows/artemis-ui-tests.yml']
   workflow_dispatch:
     inputs:
       profile:
@@ -15,6 +19,7 @@ permissions:
 
 jobs:
   ui-tests:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.head_ref == 'ci/artemis-ui-tests' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     defaults:
