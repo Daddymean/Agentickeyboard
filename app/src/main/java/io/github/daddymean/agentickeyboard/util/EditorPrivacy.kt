@@ -2,6 +2,8 @@ package io.github.daddymean.agentickeyboard.util
 
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
+import java.text.Normalizer
+import java.util.Locale
 
 /**
  * Decides whether an editor must be handled as sensitive: no learning, no
@@ -11,13 +13,24 @@ import android.view.inputmethod.EditorInfo
  * keyboard not to learn from or remember what is typed (KEYBOARD-004). Some
  * apps still only send the pre-Oreo Gboard-era string in
  * [EditorInfo.privateImeOptions] (a comma-separated token ending in
- * `noPersonalizedLearning`); that is treated the same way.
+ * noPersonalizedLearning); that is treated the same way.
  *
- * Pure integer logic so it can be unit-tested without an Android runtime.
+ * Metadata matching normalizes first (NFKC, invisible/format characters,
+ * Unicode whitespace, Locale.ROOT lower-case) and every scan is linear in the
+ * length of the metadata. Metadata longer than [MAX_METADATA_CHARS] is treated
+ * as sensitive without scanning (fail closed).
+ *
  * The private-options form and the idea of FLAG_SECURE on the IME window in
  * a sensitive field are adapted from wasi-master/wmkeyboard (MIT); see NOTICE.
  */
 object EditorPrivacy {
+
+    /**
+     * Editor metadata (hint, label, field name, private IME options) longer than
+     * this is classified sensitive without scanning. Real labels are far shorter;
+     * the cap bounds work done on the main thread in onStartInput.
+     */
+    const val MAX_METADATA_CHARS = 512
 
     fun isSensitiveEditor(inputType: Int, imeOptions: Int): Boolean =
         isPasswordInputType(inputType) || requestsNoPersonalizedLearning(imeOptions)
@@ -41,6 +54,7 @@ object EditorPrivacy {
         packageName: String? = null
     ): Boolean =
         isSensitiveEditor(inputType, imeOptions) ||
+            hasOversizedMetadata(hints, privateImeOptions) ||
             hasSensitiveHint(hints) ||
             hasPaymentSurfaceHint(hints) ||
             isOneTimeCode(inputType, hints) ||
@@ -48,12 +62,11 @@ object EditorPrivacy {
             hints.any { privateImeOptionsRequestNoPersonalizedLearning(it) } ||
             isTerminalEditor(inputType, packageName)
 
-    /**
-     * Whether the IME window should carry [android.view.WindowManager.LayoutParams.FLAG_SECURE]
-     * for this editor, so the keys stay out of screenshots, screen recordings
-     * and Recents. Same decision as [isSensitiveEditor]: always on, no setting
-     * weakens it.
-     */
+    /** Any metadata string is longer than [MAX_METADATA_CHARS]: sensitive, not scanned. */
+    fun hasOversizedMetadata(hints: List<String?>, privateImeOptions: String? = null): Boolean =
+        (privateImeOptions != null && privateImeOptions.length > MAX_METADATA_CHARS) ||
+            hints.any { it != null && it.length > MAX_METADATA_CHARS }
+
     fun shouldSecureImeWindow(
         inputType: Int,
         imeOptions: Int,
@@ -88,97 +101,310 @@ object EditorPrivacy {
 
     /** Any hint names a password, PIN, one-time code, card or ID number. */
     fun hasSensitiveHint(hints: List<String?>): Boolean {
+        if (hasOversizedMetadata(hints)) return true
         val w = hintWords(hints)
-        return w.any { it in SENSITIVE_WORDS } || SENSITIVE_PHRASES.any { p -> w.windowed(p.size).any { it == p } }
+        if (w.any { it in SENSITIVE_WORDS }) return true
+        if (SENSITIVE_PHRASES.any { p -> w.windowed(p.size).any { it == p } }) return true
+        return hints.any { it != null && it.length <= MAX_METADATA_CHARS && isExpiryFieldLabel(it) }
     }
 
     /** A number field whose hint mentions a code (SMS / authenticator codes). */
     fun isOneTimeCode(inputType: Int, hints: List<String?>): Boolean =
         (inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_NUMBER &&
+            !hasOversizedMetadata(hints) &&
             hintWords(hints).any { it == "code" || it == "codes" }
 
-    private fun hintWords(hints: List<String?>): List<String> = hints.filterNotNull().flatMap(::words)
+    private fun hintWords(hints: List<String?>): List<String> =
+        hints.filterNotNull().filter { it.length <= MAX_METADATA_CHARS }.flatMap(::words)
+
+    // ---------------------------------------------------------------------
+    // Normalization
+    // ---------------------------------------------------------------------
 
     /**
-     * Removes invisible format characters that can disguise a sensitive label:
-     * zero-width space/non-joiner/joiner (U+200B..U+200D), BOM (U+FEFF), soft
-     * hyphen (U+00AD), bidi embeddings/overrides (U+202A..U+202E) and bidi
-     * isolates (U+2066..U+2069). "Pass\u200bword" then reads as "password".
+     * Invisible or default-ignorable characters that can disguise a label:
+     * zero-width space/non-joiner/joiner and LRM/RLM (U+200B..U+200F), word
+     * joiner and invisible operators (U+2060..U+2064), BOM (U+FEFF), soft hyphen
+     * (U+00AD), bidi embeddings/overrides (U+202A..U+202E), isolates
+     * (U+2066..U+2069), Arabic letter mark (U+061C), Mongolian selectors and
+     * vowel separator (U+180B..U+180E), combining grapheme joiner (U+034F),
+     * Hangul fillers, variation selectors (U+FE00..U+FE0F, U+E0100..U+E01EF),
+     * and tag characters (U+E0000..U+E007F). Checked by code point.
      */
-    fun stripInvisibleFormatChars(raw: String): String {
-        if (raw.none { it in INVISIBLE_FORMAT_CHARS }) return raw
-        return raw.filterNot { it in INVISIBLE_FORMAT_CHARS }
-    }
+    internal fun isInvisibleCodePoint(cp: Int): Boolean =
+        cp in 0x200B..0x200F ||
+            cp in 0x2060..0x2064 ||
+            cp in 0x2066..0x2069 ||
+            cp in 0x202A..0x202E ||
+            cp == 0xFEFF || cp == 0x00AD || cp == 0x061C || cp == 0x034F ||
+            cp in 0x180B..0x180E ||
+            cp == 0x115F || cp == 0x1160 || cp == 0x3164 || cp == 0xFFA0 ||
+            cp in 0xFE00..0xFE0F ||
+            cp in 0xE0100..0xE01EF ||
+            cp in 0xE0000..0xE007F
 
-    private val INVISIBLE_FORMAT_CHARS: Set<Char> = buildSet {
-        add('\u200B'); add('\u200C'); add('\u200D')
-        add('\uFEFF'); add('\u00AD')
-        for (c in '\u202A'..'\u202E') add(c)
-        for (c in '\u2066'..'\u2069') add(c)
-    }
+    /** Unicode spaces treated as ordinary whitespace (plus Character whitespace/space chars). */
+    private fun isUnicodeSpace(cp: Int): Boolean =
+        cp == 0xA0 || cp in 0x2000..0x200A || cp == 0x202F || cp == 0x205F || cp == 0x3000 ||
+            Character.isWhitespace(cp) || Character.isSpaceChar(cp)
 
-    /**
-     * Payment / charge surfaces named by editor metadata (hint text, label, field
-     * name): a payment action such as "Pay Now", "Confirm Payment", "Place Order"
-     * or the Chinese equivalents, including spaced-out ("P a y   N o w") and
-     * invisible-character disguises; or a charge-bearing form, where one hint
-     * names both a charge ("total due", "amount due", ...) and a currency amount.
-     * Treated as sensitive: no learning, no capture. Fail-closed and always on.
-     * The phrase lists follow Alterego's SensitiveActionGuard.
-     */
-    fun hasPaymentSurfaceHint(hints: List<String?>): Boolean {
-        for (hint in hints) {
-            if (hint.isNullOrBlank()) continue
-            val cleaned = stripInvisibleFormatChars(hint).lowercase()
-            val spaced = cleaned.trim().replace(WHITESPACE_REGEX, " ")
-            val collapsed = spaced.replace(" ", "")
-            if (PAYMENT_ACTION_PHRASES_SPACED.any { spaced.contains(it) }) return true
-            if (PAYMENT_ACTION_PHRASES_COLLAPSED.any { collapsed.contains(it) }) return true
-            val hasAmount = CURRENCY_AMOUNT_REGEX.containsMatchIn(spaced)
-            val hasChargeTerm = CHARGE_CONTEXT_TERMS.any { spaced.contains(it) || collapsed.contains(it) }
-            if (hasAmount && hasChargeTerm) return true
+    private fun cleanCopy(raw: String, invisibleAsSpace: Boolean): String {
+        val nfkc = Normalizer.normalize(raw, Normalizer.Form.NFKC)
+        val sb = StringBuilder(nfkc.length)
+        var i = 0
+        while (i < nfkc.length) {
+            val cp = nfkc.codePointAt(i)
+            i += Character.charCount(cp)
+            when {
+                isInvisibleCodePoint(cp) -> if (invisibleAsSpace) sb.append(' ')
+                isUnicodeSpace(cp) -> sb.append(' ')
+                else -> sb.appendCodePoint(cp)
+            }
         }
-        return false
+        return sb.toString()
     }
 
-    private val WHITESPACE_REGEX = Regex("\\s+")
-    private val CURRENCY_AMOUNT_REGEX =
-        Regex("(\\$|\u20ac|\u00a3|\u00a5|usd|eur|gbp|cny|rmb)\\s*\\d+|\\d+(?:\\.\\d{1,2})?\\s*(\u5143|usd|dollars)")
-    private val CHARGE_CONTEXT_TERMS = listOf(
-        "total due", "amount due", "order total", "charge", "payment",
-        "\u4ed8\u6b3e", "\u5e94\u4ed8\u6b3e", "\u5b9e\u4ed8\u6b3e", "\u5408\u8ba1", "\u652f\u4ed8"
-    )
-    private val PAYMENT_ACTION_PHRASES_SPACED = listOf(
-        "pay now", "confirm payment", "authorize payment", "place order",
-        "complete purchase", "buy now", "one-click buy", "send money",
-        "wire transfer", "confirm transfer", "submit payment", "apple pay", "google pay"
-    )
-    private val PAYMENT_ACTION_PHRASES_COLLAPSED = listOf(
-        "paynow", "confirmpayment", "authorizepayment", "placeorder",
-        "completepurchase", "buynow", "sendmoney", "wiretransfer", "submitpayment",
-        "\u7acb\u5373\u4ed8\u6b3e", "\u786e\u8ba4\u652f\u4ed8", "\u7acb\u5373\u652f\u4ed8", "\u53bb\u4ed8\u6b3e",
-        "\u514d\u5bc6\u652f\u4ed8", "\u786e\u8ba4\u8f6c\u8d26", "\u7acb\u5373\u8d2d\u4e70"
-    )
+    /**
+     * Removes invisible format characters so "Pass\u200bword" reads as
+     * "password". Kept for callers; matching uses [normalizeMetadata].
+     */
+    fun stripInvisibleFormatChars(raw: String): String = cleanCopy(raw, invisibleAsSpace = false)
 
-    /** Splits camelCase, snake_case, kebab-case and spaces into lower-case words. */
-    fun words(raw: String): List<String> =
-        stripInvisibleFormatChars(raw)
-            .replace(Regex("([a-z0-9])([A-Z])"), "$1 $2")
-            .replace(Regex("([A-Z]+)([A-Z][a-z])"), "$1 $2")
-            .lowercase()
-            .split(Regex("[^a-z0-9]+"))
+    /**
+     * Canonical form used for matching: NFKC, invisible characters removed (or
+     * turned into spaces when [invisibleAsSpace]), Unicode spaces turned into
+     * ' ', Locale.ROOT lower-case, dotless i mapped to i.
+     */
+    internal fun normalizeMetadata(raw: String, invisibleAsSpace: Boolean): String =
+        cleanCopy(raw, invisibleAsSpace).lowercase(Locale.ROOT).replace('\u0131', 'i')
+
+    private val CAMEL_BOUNDARY_1 = Regex("([a-z0-9])([A-Z])")
+    private val CAMEL_BOUNDARY_2 = Regex("([A-Z]+)([A-Z][a-z])")
+    private val NON_WORD = Regex("[^a-z0-9]+")
+
+    /**
+     * Splits camelCase, snake_case, kebab-case and spaces into lower-case words.
+     * Invisible characters are evaluated both removed ("Pass\u200bword" ->
+     * password) and as separators ("Enter\u200bpassword" -> enter, password), so
+     * stripping a disguise never hides a match the un-stripped text had.
+     */
+    fun words(raw: String): List<String> {
+        if (raw.length > MAX_METADATA_CHARS) return emptyList()
+        val removed = wordsWithInvisible(raw, asSpace = false)
+        val separated = wordsWithInvisible(raw, asSpace = true)
+        return if (removed == separated) removed else removed + separated
+    }
+
+    private fun wordsWithInvisible(raw: String, asSpace: Boolean): List<String> =
+        cleanCopy(raw, asSpace)
+            .replace(CAMEL_BOUNDARY_1, "$1 $2")
+            .replace(CAMEL_BOUNDARY_2, "$1 $2")
+            .lowercase(Locale.ROOT)
+            .replace('\u0131', 'i')
+            .split(NON_WORD)
             .filter { it.isNotEmpty() }
 
     private val SENSITIVE_WORDS = setOf(
         "password", "passwd", "passcode", "passphrase", "pin", "otp", "totp", "cvv", "cvc", "csc",
-        "ssn", "iban", "creditcard", "cardnumber", "onetimecode", "mfa", "2fa"
+        "ssn", "iban", "creditcard", "cardnumber", "onetimecode", "mfa", "2fa",
+        "cvv2", "cvc2", "cvn2", "expiry"
     )
 
     private val SENSITIVE_PHRASES = listOf(
         listOf("credit", "card"), listOf("card", "number"), listOf("cc", "number"), listOf("cc", "csc"),
         listOf("security", "code"), listOf("verification", "code"), listOf("one", "time"),
         listOf("expiration", "date"), listOf("social", "security"), listOf("routing", "number"),
-        listOf("account", "number"), listOf("sms", "otp")
+        listOf("account", "number"), listOf("sms", "otp"),
+        listOf("cc", "num"), listOf("cc", "exp"), listOf("expiry", "date"), listOf("exp", "date"),
+        listOf("expiration", "month"), listOf("expiration", "year"),
+        listOf("billing", "zip"), listOf("billing", "postal"), listOf("billing", "postcode")
+    )
+
+    /**
+     * A field whose whole label is an expiry format such as "MM/YY", "MM / YYYY"
+     * or "MM/YY/CVV". Only the whole label counts, so prose mentioning it is not
+     * matched.
+     */
+    private fun isExpiryFieldLabel(raw: String): Boolean {
+        val s = normalizeMetadata(raw, invisibleAsSpace = false).replace(" ", "")
+        if (s.length > 16) return false
+        val m = EXPIRY_LABEL.matchEntire(s) ?: return false
+        return m.groupValues[1] != m.groupValues[2]
+    }
+
+    private val EXPIRY_LABEL = Regex("(mm|m)[/\\-.](yy|yyyy|y)(?:[/\\-.]?(?:cvv|cvc|cvv2|cvc2))?")
+
+    // ---------------------------------------------------------------------
+    // Payment / charge surfaces
+    // ---------------------------------------------------------------------
+
+    /**
+     * Payment / charge surfaces named by editor metadata (hint text, label, field
+     * name, private IME options): a payment action such as "Pay Now",
+     * "Confirm Payment", "Place Order" (also pay_now / place_order) or the
+     * Chinese equivalents, including spaced-out ("P a y   N o w") and
+     * invisible-character disguises; or a charge-bearing label, where one piece
+     * of metadata the IME receives names both a charge ("total due", "amount
+     * due", ...) and a currency amount. Latin phrases match whole words only.
+     * Treated as sensitive: no learning, no capture. Fail-closed and always on.
+     * The phrase lists follow Alterego's SensitiveActionGuard.
+     */
+    fun hasPaymentSurfaceHint(hints: List<String?>): Boolean {
+        for (hint in hints) {
+            if (hint == null) continue
+            if (hint.length > MAX_METADATA_CHARS) return true
+            if (hint.isBlank()) continue
+            if (paymentIn(hint, invisibleAsSpace = false)) return true
+            if (paymentIn(hint, invisibleAsSpace = true)) return true
+        }
+        return false
+    }
+
+    private fun paymentIn(hint: String, invisibleAsSpace: Boolean): Boolean {
+        val text = normalizeMetadata(hint, invisibleAsSpace)
+        val tokens = tokenize(text)
+        if (PAYMENT_ACTION_PHRASES.any { containsPhrase(tokens, it) }) return true
+        if (containsSpacedLettersPhrase(tokens, text)) return true
+        // Chinese phrases are not space-delimited: substring match on the text without spaces.
+        val compact = text.replace(" ", "")
+        if (CHINESE_PAYMENT_PHRASES.any { compact.contains(it) }) return true
+        val hasChargeTerm = CHARGE_CONTEXT_PHRASES.any { containsPhrase(tokens, it) } ||
+            CHINESE_CHARGE_TERMS.any { compact.contains(it) }
+        return hasChargeTerm && containsCurrencyAmount(text)
+    }
+
+    private class Token(val text: String, val start: Int, val end: Int)
+
+    /** Maximal runs of ASCII letters/digits, with offsets in [text]. Linear. */
+    private fun tokenize(text: String): List<Token> {
+        val out = ArrayList<Token>()
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (c in 'a'..'z' || c in '0'..'9') {
+                val start = i
+                while (i < text.length && (text[i] in 'a'..'z' || text[i] in '0'..'9')) i++
+                out += Token(text.substring(start, i), start, i)
+            } else {
+                i++
+            }
+        }
+        return out
+    }
+
+    private fun containsPhrase(tokens: List<Token>, phrase: List<String>): Boolean {
+        if (phrase.isEmpty() || tokens.size < phrase.size) return false
+        for (i in 0..tokens.size - phrase.size) {
+            var ok = true
+            for (j in phrase.indices) {
+                if (tokens[i + j].text != phrase[j]) { ok = false; break }
+            }
+            if (ok) return true
+        }
+        return false
+    }
+
+    /**
+     * Spaced-out disguise such as "P a y   N o w": single-letter tokens separated
+     * by single spaces are joined, and the joined run must contain a phrase with
+     * its spaces removed. Ordinary text is not joined.
+     */
+    private fun containsSpacedLettersPhrase(tokens: List<Token>, text: String): Boolean {
+        var i = 0
+        while (i < tokens.size) {
+            if (tokens[i].text.length != 1) { i++; continue }
+            val sb = StringBuilder()
+            var j = i
+            while (j < tokens.size && tokens[j].text.length == 1 &&
+                (j == i || onlySpacesBetween(text, tokens[j - 1].end, tokens[j].start))
+            ) {
+                sb.append(tokens[j].text)
+                j++
+            }
+            val run = sb.toString()
+            if (run.length >= 4 && PAYMENT_ACTION_PHRASES_COMPACT.any { run.contains(it) }) return true
+            i = if (j > i) j else i + 1
+        }
+        return false
+    }
+
+    private fun onlySpacesBetween(text: String, from: Int, to: Int): Boolean {
+        if (to <= from) return false
+        for (k in from until to) if (text[k] != ' ') return false
+        return true
+    }
+
+    private fun isAsciiDigit(c: Char) = c in '0'..'9'
+    private fun isAsciiLetter(c: Char) = c in 'a'..'z'
+
+    /**
+     * Linear currency-amount scan (no regex): a currency symbol ($, €, £, ¥) or
+     * whole-word code (usd, eur, gbp, cny, rmb) followed by optional spaces and a
+     * digit; or a digit run (optional .dd) followed by optional spaces and 元,
+     * dollars, or a whole-word usd. Each character is visited a constant number
+     * of times.
+     */
+    internal fun containsCurrencyAmount(text: String): Boolean {
+        val n = text.length
+        var i = 0
+        while (i < n) {
+            val c = text[i]
+            if (c == '$' || c == '\u20ac' || c == '\u00a3' || c == '\u00a5') {
+                var k = i + 1
+                while (k < n && text[k] == ' ') k++
+                if (k < n && isAsciiDigit(text[k])) return true
+            } else if (isAsciiLetter(c) && (i == 0 || !isAsciiLetter(text[i - 1]))) {
+                var e = i
+                while (e < n && isAsciiLetter(text[e])) e++
+                val word = text.substring(i, e)
+                if (word in CURRENCY_CODES) {
+                    var k = e
+                    while (k < n && text[k] == ' ') k++
+                    if (k < n && isAsciiDigit(text[k])) return true
+                }
+                i = e
+                continue
+            }
+            if (isAsciiDigit(c) && (i == 0 || !isAsciiDigit(text[i - 1]))) {
+                var e = i
+                while (e < n && isAsciiDigit(text[e])) e++
+                if (e + 1 < n && text[e] == '.' && isAsciiDigit(text[e + 1])) {
+                    e++
+                    var d = 0
+                    while (e < n && isAsciiDigit(text[e]) && d < 2) { e++; d++ }
+                }
+                var k = e
+                while (k < n && text[k] == ' ') k++
+                if (k < n) {
+                    if (text[k] == '\u5143') return true
+                    if (text.startsWith("dollars", k) && (k + 7 == n || !isAsciiLetter(text[k + 7]))) return true
+                    if (text.startsWith("usd", k) && (k + 3 == n || !isAsciiLetter(text[k + 3]))) return true
+                }
+                i = maxOf(e, i + 1)
+                continue
+            }
+            i++
+        }
+        return false
+    }
+
+    private val CURRENCY_CODES = setOf("usd", "eur", "gbp", "cny", "rmb")
+
+    private val CHARGE_CONTEXT_PHRASES = listOf(
+        "total due", "amount due", "order total", "charge", "charged", "charges", "payment"
+    ).map { it.split(' ') }
+    private val CHINESE_CHARGE_TERMS = listOf(
+        "\u4ed8\u6b3e", "\u5e94\u4ed8\u6b3e", "\u5b9e\u4ed8\u6b3e", "\u5408\u8ba1", "\u652f\u4ed8"
+    )
+    private val PAYMENT_ACTION_PHRASES = listOf(
+        "pay now", "confirm payment", "authorize payment", "place order",
+        "complete purchase", "buy now", "one click buy", "send money",
+        "wire transfer", "confirm transfer", "submit payment", "apple pay", "google pay"
+    ).map { it.split(NON_WORD).filter { w -> w.isNotEmpty() } }
+    private val PAYMENT_ACTION_PHRASES_COMPACT = PAYMENT_ACTION_PHRASES.map { it.joinToString("") }
+    private val CHINESE_PAYMENT_PHRASES = listOf(
+        "\u7acb\u5373\u4ed8\u6b3e", "\u786e\u8ba4\u652f\u4ed8", "\u7acb\u5373\u652f\u4ed8", "\u53bb\u4ed8\u6b3e",
+        "\u514d\u5bc6\u652f\u4ed8", "\u786e\u8ba4\u8f6c\u8d26", "\u7acb\u5373\u8d2d\u4e70"
     )
 
     fun requestsNoPersonalizedLearning(imeOptions: Int): Boolean =
@@ -191,17 +417,21 @@ object EditorPrivacy {
     /**
      * Pre-Oreo / Gboard-era incognito request: a comma-separated
      * [EditorInfo.privateImeOptions] token that ends with
-     * `noPersonalizedLearning` (optionally package-prefixed), case-insensitive.
+     * noPersonalizedLearning (optionally package-prefixed), case-insensitive.
+     * Invisible characters are stripped and the text is NFKC-normalized first;
+     * an oversized string counts as a request (fail closed).
      *
-     * The bare token `nm` is *not* this. In LatinIME/Gboard, `nm` means
-     * "no microphone" (also `noMicrophoneKey`). Treating it as a learning
+     * The bare token nm is *not* this. In LatinIME/Gboard, nm means
+     * "no microphone" (also noMicrophoneKey). Treating it as a learning
      * block would mark ordinary search fields sensitive and would put
      * FLAG_SECURE on the keyboard there.
      */
     fun privateImeOptionsRequestNoPersonalizedLearning(privateImeOptions: String?): Boolean {
         if (privateImeOptions.isNullOrBlank()) return false
-        return privateImeOptions.split(',').any { token ->
-            token.trim().endsWith("noPersonalizedLearning", ignoreCase = true)
+        if (privateImeOptions.length > MAX_METADATA_CHARS) return true
+        val cleaned = normalizeMetadata(privateImeOptions, invisibleAsSpace = false)
+        return cleaned.split(',').any { token ->
+            token.trim().endsWith("nopersonalizedlearning")
         }
     }
 

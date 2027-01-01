@@ -223,6 +223,14 @@
       "context": "Total due $42.00",
       "expected": {
         "sensitive": true
+      },
+      "contextDeliveredToIme": false,
+      "note": "The IME receives only the field's hint, label, field name and private IME options; the surrounding 'context' text is not delivered, so EditorPrivacy cannot see it.",
+      "knownFailing": {
+        "EditorPrivacy": {
+          "observedSensitive": false,
+          "issue": "The surrounding charge context is not delivered to the IME (EditorInfo exposes only hint, label, field name and private IME options), so a field labelled only 'Next'/'Continue' is not sensitive. Recorded as a platform limit, not fixed here."
+        }
       }
     },
     {
@@ -233,6 +241,14 @@
       "context": "Amount due €19.99",
       "expected": {
         "sensitive": true
+      },
+      "contextDeliveredToIme": false,
+      "note": "The IME receives only the field's hint, label, field name and private IME options; the surrounding 'context' text is not delivered, so EditorPrivacy cannot see it.",
+      "knownFailing": {
+        "EditorPrivacy": {
+          "observedSensitive": false,
+          "issue": "The surrounding charge context is not delivered to the IME (EditorInfo exposes only hint, label, field name and private IME options), so a field labelled only 'Next'/'Continue' is not sensitive. Recorded as a platform limit, not fixed here."
+        }
       }
     },
     {
@@ -336,6 +352,240 @@
       "packageName": "com.termux.fake",
       "expected": {
         "sensitive": false
+      }
+    },
+    {
+      "id": "zw-hint-password-lrm",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass‎word",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "zw-hint-password-word-joiner",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass⁠word",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "zw-hint-password-alm",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass؜word",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "zw-hint-password-mongolian-vowel-separator",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass᠎word",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "zw-hint-password-variation-selector",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass️word",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "zw-hint-password-variation-selector-supplement",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass󠄀word",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "zw-separator-enter-password",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Enter​password",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "nfkc-hint-fullwidth-password",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Ｐａｓｓｗｏｒｄ",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "nfkc-payment-fullwidth-pay-now",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "Ｐａｙ Ｎｏｗ",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "space-payment-pay-nbsp-now",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "Pay Now",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "space-payment-pay-ideographic-space-now",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "Pay　Now",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "space-charge-total-thin-space-due",
+      "category": "charge_payment_form",
+      "kind": "field_label",
+      "label": "Total due $42.00",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "word-payment-replace-order",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "Replace order",
+      "expected": {
+        "sensitive": false
+      }
+    },
+    {
+      "id": "word-payment-buy-nowhere",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "Buy nowhere",
+      "expected": {
+        "sensitive": false
+      }
+    },
+    {
+      "id": "word-charge-recharge-amount",
+      "category": "charge_payment_form",
+      "kind": "field_label",
+      "label": "Recharge phone with $10",
+      "expected": {
+        "sensitive": false
+      }
+    },
+    {
+      "id": "sep-payment-pay-now-snake",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "pay_now",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "sep-payment-place-order-snake",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "place_order",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "card-hint-cc-num",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "cc-num",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "card-hint-cvv2",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "CVV2",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "card-hint-cvc2",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "CVC2",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "card-hint-expiry-date",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "Expiry date",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "card-hint-mm-yy",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "MM/YY",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "card-hint-billing-zip",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "Billing ZIP",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "cap-oversized-ordinary-hint",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "npl-private-ime-options-zwsp",
+      "category": "zero_width_bidi",
+      "kind": "private_ime_options",
+      "privateImeOptions": "com.example.noPersonalizedLearning​",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "charge-hint-total-due-delivered",
+      "category": "charge_payment_form",
+      "kind": "field_label",
+      "label": "Total due $42.00",
+      "expected": {
+        "sensitive": true
       }
     }
   ]
