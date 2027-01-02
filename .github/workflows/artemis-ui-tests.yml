@@ -66,7 +66,58 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Build debug APK
-        run: bash gradlew --no-daemon :app:assembleDebug
+        run: |
+          set -euo pipefail
+          # Foojay is published on the Gradle Plugin Portal, which settings.gradle.kts
+          # already includes. Preload it there to populate this runner's Gradle cache.
+          preload="$RUNNER_TEMP/gradle-plugin-preload"
+          mkdir -p "$preload"
+          version="$(sed -n 's/.*id("org.gradle.toolchains.foojay-resolver-convention") version "\([^"]*\)".*/\1/p' settings.gradle.kts)"
+          if [[ -z "$version" ]]; then
+            echo "::error::Could not find the Foojay plugin version in settings.gradle.kts"
+            exit 1
+          fi
+          cat > "$preload/settings.gradle" <<EOF
+          pluginManagement {
+              repositories {
+                  maven { url = uri("https://plugins.gradle.org/m2") }
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "gradle-plugin-preload"
+          EOF
+          cat > "$preload/build.gradle" <<EOF
+          plugins {
+              id "org.gradle.toolchains.foojay-resolver-convention" version "$version" apply false
+          }
+          EOF
+          for attempt in 1 2 3; do
+            if bash gradlew --no-daemon --no-configuration-cache -p "$preload" help; then
+              break
+            fi
+            if [[ "$attempt" == 3 ]]; then
+              echo "::warning::Could not preload Foojay; the app build will try its configured repositories."
+            else
+              echo "::warning::Foojay plugin preload failed (attempt $attempt); retrying."
+              sleep $((attempt * 10))
+            fi
+          done
+
+          build_log="$ARTEMIS_OUT/gradle-build.log"
+          for attempt in 1 2 3; do
+            set +e
+            bash gradlew --no-daemon :app:assembleDebug 2>&1 | tee "$build_log"
+            rc=${PIPESTATUS[0]}
+            set -e
+            if [[ "$rc" == 0 ]]; then
+              exit 0
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -Eq 'Plugin \[id: .*\] was not found|Could not resolve plugin|Could not resolve org\.gradle\.toolchains' "$build_log"; then
+              exit "$rc"
+            fi
+            echo "::warning::Gradle plugin resolution failed (attempt $attempt); retrying."
+            sleep $((attempt * 10))
+          done
 
       - name: Select APK for the x86_64 emulator
         run: |
@@ -168,6 +219,41 @@ jobs:
                     "finish honestly and report the problem. At the end, report a single line beginning with "
                     "VERDICT: followed by the word PASS or the word FAIL, then a hyphen and one sentence explaining why.")
 
+          def flash_final_report(log):
+              # Flash reports through report_task_status and may leave the output file empty.
+              # Read only that terminal tool call, never the prompt in the agent log.
+              import ast
+              marker = "Executing Flash tool: report_task_status("
+              last = {}
+              if not log.exists():
+                  return ""
+              for raw in log.read_text(errors="replace").splitlines():
+                  line = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", raw).strip()
+                  if line.startswith("ℹ"):
+                      line = line[1:].lstrip()
+                  if not line.startswith(marker):
+                      continue
+                  last = {}
+                  if line.endswith(")"):
+                      try:
+                          parsed = ast.literal_eval(line[len(marker):-1])
+                          if isinstance(parsed, dict):
+                              last = parsed
+                      except (ValueError, SyntaxError, TypeError, RecursionError):
+                          pass
+              status = last.get("status")
+              explanation = last.get("explanation")
+              explanation = " ".join(explanation.split()) if isinstance(explanation, str) else ""
+              m = re.search(r"VERDICT:\s*(PASS|FAIL|SKIP)\b.*", explanation)
+              if status == "failed":
+                  if m and m.group(1) == "FAIL":
+                      return m.group(0)
+                  return "VERDICT: FAIL - Artemis Flash reported failure. " + explanation
+              if status != "completed" or not m:
+                  return ""
+              return m.group(0)
+
+
           def run_tasks():
               results = []
               for t in tasks:
@@ -199,6 +285,11 @@ jobs:
                          "--output-description",
                          'Plain text. The first line must be "VERDICT: PASS - reason" or "VERDICT: FAIL - reason". '
                          'Copy the verdict of the test faithfully. Then describe what was actually observed on screen.']
+                  if os.environ.get("ARTEMIS_PROFILE", "pro") == "flash":
+                      flash_instruction = (" When finished, always call report_task_status. Its explanation must start with "
+                                           "VERDICT: PASS - followed by the reason, or VERDICT: FAIL - followed by the reason, on one plain-text line. "
+                                           "Set status to completed for a pass and failed for a failure. Do not report a pass unless you observed the expected behavior.")
+                      cmd[2] += flash_instruction
                   print("::group::" + name, flush=True)
                   start = time.time()
                   log = d / "artemis.log"
@@ -226,6 +317,13 @@ jobs:
                   except ValueError:
                       pass
                   m = re.search(r"VERDICT:\s*(PASS|FAIL)\b[^\r\n]*", text)
+                  if not m and os.environ.get("ARTEMIS_PROFILE", "pro") == "flash":
+                      recovered = flash_final_report(log)
+                      fallback_match = re.search(r"VERDICT:\s*(PASS|FAIL)\b[^\r\n]*", recovered)
+                      if fallback_match:
+                          m = fallback_match
+                          text = recovered
+                          final.write_text(recovered + "\n")
                   verdict = m.group(1) if m else "MISSING"
                   detail = m.group(0) if m else "No verdict found in the final Artemis output."
                   if t.get("enable_ime"):
@@ -237,6 +335,11 @@ jobs:
                   if os.environ.get("KEYBOARD_TEST") == "1":
                       (d / "default-input-method.txt").write_text(
                           adb("shell", "settings", "get", "secure", "default_input_method") + "\n")
+                  if os.environ.get("ARTEMIS_PROFILE", "pro") == "flash" and verdict in ("PASS", "SKIP"):
+                      recovered = flash_final_report(log)
+                      if recovered.startswith("VERDICT: FAIL"):
+                          verdict = "FAIL"
+                          detail = recovered
                   if rc != 0 and verdict == "PASS":
                       verdict = "FAIL"
                       detail = "VERDICT: FAIL - Artemis exited with code " + str(rc) + ". Agent output: " + detail
