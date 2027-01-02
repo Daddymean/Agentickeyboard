@@ -51,6 +51,16 @@ jobs:
           export ANDROID_AVD_HOME="$lab/avd"
           mkdir -p "$ANDROID_AVD_HOME" "$lab/home"
           printf 'no\n' | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --force --name keyboard-lab --package 'system-images;android-35;default;x86_64'
+          cfg="$ANDROID_AVD_HOME/keyboard-lab.avd/config.ini"
+          test -f "$cfg"
+          sed -i '/^showDeviceFrame/d;/^hw.keyboard/d;/^hw.lcd.width/d;/^hw.lcd.height/d;/^hw.lcd.density/d' "$cfg"
+          {
+            echo showDeviceFrame=no
+            echo hw.keyboard=no
+            echo hw.lcd.width=720
+            echo hw.lcd.height=1600
+            echo hw.lcd.density=320
+          } >> "$cfg"
           for component in emulator platform-tools platforms/android-35 build-tools/35.0.0 system-images/android-35/default/x86_64; do
             grep -E '^(Pkg.Revision|AndroidVersion.ApiLevel|SystemImage.Abi)=' "$sdk/$component/source.properties" || true
           done

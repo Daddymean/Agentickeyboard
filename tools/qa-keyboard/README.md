@@ -21,3 +21,18 @@ The standard public Ubuntu runner creates a fresh API35 AOSP x86_64 emulator in 
 The observer uses the fixture's buffer as ground truth; no adb input-text bypass, screenshots, editor content, hierarchy or raw instrumentation output are uploaded. Enabling an IME occurs only on the disposable AVD. No model, new cloud service, real user data, physical device or new runtime dependency.
 
 CI success requires the exact ordered instrumentation assertions and result code. Failure is reported by stage and exception class only; no app or security gate is relaxed to make a result pass. A positive result is limited to x86 emulator behavior; battery, real-world speed, layout variants, sensitive editors, clipboard and AICore are still separate. ARTEMIS full engine remains HOLD pending read-only import/capture security review. Use this deterministic oracle as the independent checker for any later ARTEMIS run. Do not merge or release on this pilot alone.
+
+## Finding keys in the pinned keyboard
+
+With the pinned APK's Compose 1.12.1, a key's clickable parent is exposed as
+android.view.View; the Button role is moved to a separate empty child.
+The keyboard's enlarged letter touch targets also cause Compose accessibility
+pruning to remove most letter labels from the accessibility tree. When an exact
+label lookup fails, the fixture recognizes the pinned QWERTY layout from the
+live IME accessibility nodes: three letter rows, the Shift and Backspace
+anchors, and the command row containing ?123, Space, and Enter. It checks
+every remaining letter label, rejects uppercase layouts for lowercase input,
+and derives tap centers from the live rows. Missing or inconsistent layouts
+fail closed, and duplicate matches remain ambiguous. Every tap is still checked
+against the independent editor buffer. This fallback is for the pinned APK;
+fixing the keyboard's own accessibility labels is a separate app change.

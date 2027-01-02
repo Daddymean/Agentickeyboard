@@ -89,7 +89,8 @@ public final class KeyboardCheck extends Instrumentation {
                     if (root != null) roots.add(new PlatformNode(root));
                 }
             }
-            KeyTree.Lookup lookup = KeyTree.find(roots, label);
+            KeyTree.Lookup lookup = KeyTree.find(roots, label,
+                    getTargetContext().getResources().getDisplayMetrics().density);
             boolean focused = text() != null;
             if (lookup.hits.size() == 1 && focused) {
                 detail = "unknown";

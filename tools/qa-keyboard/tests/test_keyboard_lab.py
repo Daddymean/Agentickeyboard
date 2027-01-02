@@ -39,7 +39,7 @@ class Gates(unittest.TestCase):
             self.assertEqual(call.call_count,4)
 
     def test_fixture_start_failure_reports_only_fixed_detail(self):
-        for allowed in ("ime_window_missing","ime_root_missing","ime_tree_empty","key_text_unclickable","key_desc_only","key_not_accessible","key_ambiguous"):
+        for allowed in ("ime_window_missing","ime_root_missing","ime_tree_empty","key_text_unclickable","key_desc_only","key_not_accessible","key_uppercase","key_ambiguous"):
             out=f"INSTRUMENTATION_RESULT: qa_stage=ime_ready\nINSTRUMENTATION_RESULT: qa_failure=AssertionError\nINSTRUMENTATION_RESULT: qa_detail={allowed}\nINSTRUMENTATION_CODE: 0\n"
             with self.assertRaisesRegex(q.GateError,f"stage=ime_ready type=AssertionError detail={allowed}"):
                 q.parse_instrumentation(out)
@@ -95,6 +95,74 @@ public final class KeyTreeHarness {
     static void check(boolean cond, String msg) {
         if (!cond) throw new AssertionError(msg);
     }
+    static FakeNode prunedKey(FakeNode root, String label, int l, int t, int r, int b, boolean fakeRole) {
+        FakeNode k = new FakeNode();
+        k.clickable = true;
+        k.l = l; k.t = t; k.r = r; k.b = b;
+        if (!label.isEmpty()) {
+            FakeNode txt = new FakeNode(); txt.cls = "android.widget.TextView"; txt.text = label;
+            txt.l = l; txt.t = t; txt.r = r; txt.b = b;
+            k.add(txt);
+        }
+        if (fakeRole) {
+            FakeNode role = new FakeNode(); role.cls = "android.widget.Button";
+            role.l = l; role.t = t; role.r = r; role.b = b;
+            k.add(role);
+        }
+        root.add(k);
+        return k;
+    }
+    static FakeNode prunedKeyboard(boolean fakeRole) {
+        FakeNode root = new FakeNode();
+        root.pkg = "android";
+        FakeNode row;
+        row = prunedKey(root, "", 0, 1162, 24, 1266, fakeRole);
+        row = prunedKey(root, "w", 24, 1162, 96, 1266, fakeRole);
+        row = prunedKey(root, "", 96, 1162, 168, 1266, fakeRole);
+        row = prunedKey(root, "", 168, 1162, 240, 1266, fakeRole);
+        row = prunedKey(root, "", 240, 1162, 312, 1266, fakeRole);
+        row = prunedKey(root, "", 312, 1162, 384, 1266, fakeRole);
+        row = prunedKey(root, "", 384, 1162, 456, 1266, fakeRole);
+        row = prunedKey(root, "", 456, 1162, 528, 1266, fakeRole);
+        row = prunedKey(root, "", 528, 1162, 600, 1266, fakeRole);
+        row = prunedKey(root, "p", 600, 1162, 720, 1266, fakeRole);
+        row = prunedKey(root, "", 0, 1266, 60, 1370, fakeRole);
+        row = prunedKey(root, "", 60, 1266, 132, 1370, fakeRole);
+        row = prunedKey(root, "", 132, 1266, 204, 1370, fakeRole);
+        row = prunedKey(root, "", 204, 1266, 276, 1370, fakeRole);
+        row = prunedKey(root, "", 276, 1266, 348, 1370, fakeRole);
+        row = prunedKey(root, "", 348, 1266, 420, 1370, fakeRole);
+        row = prunedKey(root, "", 420, 1266, 492, 1370, fakeRole);
+        row = prunedKey(root, "", 492, 1266, 564, 1370, fakeRole);
+        row = prunedKey(root, "l", 564, 1266, 720, 1370, fakeRole);
+        row = prunedKey(root, "\u21e7", 0, 1370, 64, 1478, fakeRole);
+        row = prunedKey(root, "", 64, 1370, 136, 1478, fakeRole);
+        row = prunedKey(root, "", 136, 1370, 208, 1478, fakeRole);
+        row = prunedKey(root, "", 208, 1370, 280, 1478, fakeRole);
+        row = prunedKey(root, "", 280, 1370, 352, 1478, fakeRole);
+        row = prunedKey(root, "", 352, 1370, 424, 1478, fakeRole);
+        row = prunedKey(root, "", 424, 1370, 496, 1478, fakeRole);
+        row = prunedKey(root, "m", 496, 1370, 580, 1478, fakeRole);
+        row = prunedKey(root, "\u232b", 580, 1370, 720, 1478, fakeRole);
+        row = prunedKey(root, "?123", 0, 1482, 76, 1578, fakeRole);
+        row = prunedKey(root, "privacy", 76, 1482, 156, 1578, fakeRole);
+        row = prunedKey(root, "mic", 156, 1482, 236, 1578, fakeRole);
+        row = prunedKey(root, ",", 236, 1482, 328, 1578, fakeRole);
+        row = prunedKey(root, "Space", 328, 1482, 548, 1578, fakeRole);
+        row = prunedKey(root, ".", 548, 1482, 632, 1578, fakeRole);
+        row = prunedKey(root, "Enter", 632, 1482, 720, 1578, fakeRole);
+        // A matching suggestion above the keyboard must not be selected.
+        root.add(suggestionChip("a", 120, 980, 156, 1020));
+        return root;
+    }
+    static void checkTap(FakeNode root, String label, float x, float y) {
+        KeyTree.Lookup got = KeyTree.find(Collections.singletonList(root), label, 2f);
+        check(got.hits.size() == 1, "expected one pruned-grid hit for " + label + ", got " + got.hits.size());
+        KeyTree.Bounds hit = got.hits.get(0);
+        check(Math.abs(hit.centerX() - x) <= 2 && Math.abs(hit.centerY() - y) <= 8,
+              "wrong tap for " + label + ": " + hit.centerX() + "," + hit.centerY());
+    }
+
     public static void main(String[] args) {
         // 1. Compose KeyButton: clickable Button parent + unclickable child Text -> parent bounds.
         FakeNode root = new FakeNode();
@@ -152,6 +220,54 @@ public final class KeyTreeHarness {
         descOnly.add(iconBtn);
         check("key_desc_only".equals(KeyTree.find(Collections.singletonList(descOnly), "e").detail(1, 1, true)), "expected key_desc_only");
         check("key_not_accessible".equals(KeyTree.find(Collections.singletonList(root), "z").detail(1, 1, true)), "expected key_not_accessible");
+        // Recorded emulator tree: expanded touch areas prune most letter accessibility labels.
+        for (boolean fakeRole : new boolean[] {false, true}) {
+            FakeNode keyboard = prunedKeyboard(fakeRole);
+            String[] letters = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
+            float[] ys = {1216, 1320, 1424};
+            for (int r = 0; r < letters.length; r++) {
+                for (int c = 0; c < letters[r].length(); c++) {
+                    float x = 360 + (c - (letters[r].length() - 1) / 2f) * 72;
+                    checkTap(keyboard, String.valueOf(letters[r].charAt(c)), x, ys[r]);
+                }
+            }
+            checkTap(keyboard, "Space", 438, 1530);
+            checkTap(keyboard, "⌫", 660, 1424);
+        }
+        FakeNode duplicateGrid = prunedKeyboard(true);
+        check("key_ambiguous".equals(KeyTree.find(Arrays.asList(duplicateGrid, prunedKeyboard(true)), "e")
+                .detail(2, 2, true)), "duplicate grids must be ambiguous");
+
+        FakeNode foreignGrid = prunedKeyboard(false);
+        for (FakeNode k : foreignGrid.kids) {
+            k.pkg = "com.other.ime";
+            for (FakeNode ch : k.kids) ch.pkg = "com.other.ime";
+        }
+        check(KeyTree.find(Collections.singletonList(foreignGrid), "e").hits.isEmpty(), "foreign grid matched");
+
+        FakeNode missingKey = prunedKeyboard(false);
+        missingKey.kids.remove(2);
+        check(KeyTree.find(Collections.singletonList(missingKey), "e").hits.isEmpty(), "incomplete grid matched");
+
+        FakeNode disabledKey = prunedKeyboard(false);
+        disabledKey.kids.get(2).enabled = false;
+        check(KeyTree.find(Collections.singletonList(disabledKey), "e").hits.isEmpty(), "disabled grid matched");
+
+        FakeNode wrongLabel = prunedKeyboard(false);
+        wrongLabel.kids.get(1).kids.get(0).text = "?";
+        check(KeyTree.find(Collections.singletonList(wrongLabel), "e").hits.isEmpty(), "unexpected layout matched");
+
+        FakeNode upperGrid = prunedKeyboard(false);
+        for (FakeNode k : upperGrid.kids) {
+            for (FakeNode ch : k.kids) {
+                if (ch.text == null) continue;
+                if (ch.text.equals("⇧")) ch.text = "⬆";
+                else if (ch.text.matches("[a-z]")) ch.text = ch.text.toUpperCase(Locale.ROOT);
+            }
+        }
+        KeyTree.Lookup upper = KeyTree.find(Collections.singletonList(upperGrid), "e");
+        check(upper.hits.isEmpty(), "uppercase keyboard matched lowercase key");
+
         FakeNode dup = new FakeNode().add(composeKey("e", 10, 600, 38, 644)).add(composeKey("e", 64, 600, 92, 644));
         check("key_ambiguous".equals(KeyTree.find(Collections.singletonList(dup), "e").detail(1, 1, true)), "expected key_ambiguous");
     }
