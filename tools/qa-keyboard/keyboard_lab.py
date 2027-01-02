@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import socket
 import subprocess
+import time
 import zipfile
 
 REVISION="9a5056fb5517d21227cf03635083866f69a5800d"
@@ -25,7 +26,7 @@ AVD="keyboard-lab"
 ASSERTIONS=("editor_ready","exact_typing","not_corrected_early","space_autocorrect","not_undone_early","backspace_undo")
 STAGES={"start","launch","editor_ready","ime_ready","type","before_space","space","before_undo","undo","complete"}
 DETAILS={"unknown","editor_focus_missing","editor_buffer_mismatch","ime_window_missing","ime_root_missing",
-         "ime_tree_empty","key_text_unclickable","key_desc_only","key_not_accessible","key_uppercase","key_ambiguous","space_covered_by_navigation","space_focus_missing_before_tap","space_focus_missing_corrected","space_focus_missing_unchanged","space_focus_missing_after_tap"}
+         "ime_tree_empty","key_text_unclickable","key_desc_only","key_not_accessible","key_uppercase","key_ambiguous","space_corrected_without_focus","space_buffer_unchanged","space_buffer_not_corrected"}
 
 class GateError(RuntimeError):
     pass
@@ -127,6 +128,21 @@ class Lab:
         self.device("shell","settings","put","secure","show_ime_with_hard_keyboard","1")
         if self.device("shell","settings","get","secure","show_ime_with_hard_keyboard").strip()!="1":
             raise GateError("emulator soft keyboard preference not set")
+    def use_gesture_navigation(self):
+        # The pinned keyboard's Space key overlaps the bottom navigation controls.
+        # Gesture navigation removes the three-button Home control from beneath it.
+        overlay="com.android.internal.systemui.navbar.gestural"
+        self.device("shell","cmd","overlay","enable-exclusive","--category",overlay)
+        deadline=time.monotonic()+15
+        while True:
+            overlays=self.device("shell","cmd","overlay","list")
+            if any(line.strip()=="[x] "+overlay for line in overlays.splitlines()):
+                break
+            if time.monotonic()>=deadline:
+                raise GateError("gesture navigation not enabled")
+            time.sleep(0.5)
+        time.sleep(2)
+
     def run_test(self):
         return parse_instrumentation(self.device("shell","am","instrument","-w","-r",FIXTURE+"/.KeyboardCheck",timeout=180))
 
@@ -144,7 +160,7 @@ def main():
         lab=Lab(a.adb); lab.preflight(); passed.append("isolated_emulator")
         stage="seed"; extract(a.archive,a.apk); lab.install(a.apk,KEYBOARD,APK_SHA); lab.packages({KEYBOARD}); passed.append("verified_keyboard_apk")
         stage="fixture"; fixture_digest=sha(a.fixture); lab.install(a.fixture,FIXTURE,fixture_digest); lab.packages({KEYBOARD,FIXTURE}); passed.append("verified_fixture_apk")
-        stage="ime"; lab.choose_ime(); passed.append("exact_ime_selected")
+        stage="ime"; lab.use_gesture_navigation(); lab.choose_ime(); passed.append("exact_ime_selected")
         stage="instrumentation"; assertions=lab.run_test()
         lab.packages({KEYBOARD,FIXTURE}); passed.append("only_expected_packages")
         status="pass"
