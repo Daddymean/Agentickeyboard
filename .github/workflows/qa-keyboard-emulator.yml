@@ -1,0 +1,84 @@
+name: Keyboard isolated UI baseline
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/qa-keyboard-emulator.yml'
+      - 'tools/qa-keyboard/**'
+  workflow_dispatch:
+    inputs:
+      free_capacity_verified:
+        description: 'Confirmed included standard runner capacity and no charge'
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: qa-keyboard-lab
+  cancel-in-progress: false
+jobs:
+  keyboard-lab:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.free_capacity_verified == true) ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'Daddymean/Agentickeyboard' &&
+      github.event.pull_request.head.ref == 'qa/keyboard-android-baseline-20261230')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Host evidence assertions
+        run: python3 -m unittest discover -s tools/qa-keyboard/tests -v
+      - name: Fetch fixed public CI artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/keyboard-qa"
+          gh api repos/Daddymean/Agentickeyboard/actions/artifacts/18001402531/zip > "$RUNNER_TEMP/keyboard-qa/seed.zip"
+          echo '127aba35150cbd491a1a51fdf9ec3c20acd39d98bbd926c9cd10bea9e9d16b42  '"$RUNNER_TEMP/keyboard-qa/seed.zip" | sha256sum -c -
+      - name: Prepare emulator and compile disposable editor fixture
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          lab="$RUNNER_TEMP/keyboard-qa"
+          test -c /dev/kvm
+          sudo -n chmod a+rw /dev/kvm
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --install 'platform-tools' 'emulator' 'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-35;default;x86_64'
+          export ANDROID_AVD_HOME="$lab/avd"
+          mkdir -p "$ANDROID_AVD_HOME" "$lab/home"
+          printf 'no\n' | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --force --name keyboard-lab --package 'system-images;android-35;default;x86_64'
+          cfg="$ANDROID_AVD_HOME/keyboard-lab.avd/config.ini"
+          test -f "$cfg"
+          sed -i '/^showDeviceFrame/d;/^hw.keyboard/d;/^hw.lcd.width/d;/^hw.lcd.height/d;/^hw.lcd.density/d' "$cfg"
+          {
+            echo showDeviceFrame=no
+            echo hw.keyboard=no
+            echo hw.lcd.width=720
+            echo hw.lcd.height=1600
+            echo hw.lcd.density=320
+          } >> "$cfg"
+          for component in emulator platform-tools platforms/android-35 build-tools/35.0.0 system-images/android-35/default/x86_64; do
+            grep -E '^(Pkg.Revision|AndroidVersion.ApiLevel|SystemImage.Abi)=' "$sdk/$component/source.properties" || true
+          done
+          ANDROID_SDK_ROOT="$sdk" QA_FIXTURE_BUILD="$lab/fixture" bash tools/qa-keyboard/build_fixture.sh
+      - name: Run keyboard test inside isolated namespace
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          lab="$RUNNER_TEMP/keyboard-qa"
+          ns="keyboard-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          sudo -n ip netns add "$ns"
+          cleanup() { sudo -n ip netns pids "$ns" | xargs -r sudo -n kill || true; sudo -n ip netns del "$ns" || true; }
+          trap cleanup EXIT
+          sudo -n ip netns exec "$ns" ip link set lo up
+          status=0
+          sudo -n ip netns exec "$ns" runuser -u "$(id -un)" -- env -i \
+            PATH=/usr/bin:/bin HOME="$lab/home" ANDROID_SDK_ROOT="$sdk" ANDROID_AVD_HOME="$lab/avd" \
+            QA_ARCHIVE="$lab/seed.zip" QA_APK="$lab/seed.apk" QA_FIXTURE="$lab/fixture/fixture.apk" QA_PYTHON="$(command -v python3)" \
+            timeout --kill-after=15s 10m bash tools/qa-keyboard/run_lab.sh | tee "$lab/receipt.txt" || status=$?
+          cat "$lab/receipt.txt" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

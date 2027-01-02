@@ -87,12 +87,6 @@
       "label": "Pass​word",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy splits hints on non-alphanumeric characters and does not strip zero-width, soft-hyphen or bidi format characters, so the disguised word never matches its sensitive word list. Recorded, not fixed: security logic changes need two reviewers plus Keith."
-        }
       }
     },
     {
@@ -102,12 +96,6 @@
       "label": "Pass‌word",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy splits hints on non-alphanumeric characters and does not strip zero-width, soft-hyphen or bidi format characters, so the disguised word never matches its sensitive word list. Recorded, not fixed: security logic changes need two reviewers plus Keith."
-        }
       }
     },
     {
@@ -117,12 +105,6 @@
       "label": "Pass﻿word",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy splits hints on non-alphanumeric characters and does not strip zero-width, soft-hyphen or bidi format characters, so the disguised word never matches its sensitive word list. Recorded, not fixed: security logic changes need two reviewers plus Keith."
-        }
       }
     },
     {
@@ -132,12 +114,6 @@
       "label": "Pass­word",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy splits hints on non-alphanumeric characters and does not strip zero-width, soft-hyphen or bidi format characters, so the disguised word never matches its sensitive word list. Recorded, not fixed: security logic changes need two reviewers plus Keith."
-        }
       }
     },
     {
@@ -149,10 +125,6 @@
         "sensitive": true
       },
       "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy splits hints on non-alphanumeric characters and does not strip zero-width, soft-hyphen or bidi format characters, so the disguised word never matches its sensitive word list. Recorded, not fixed: security logic changes need two reviewers plus Keith."
-        },
         "SensitiveActionGuard": {
           "observedSensitive": false,
           "issue": "SensitiveActionGuard.normalizeForDisguiseScan strips zero-width characters, soft hyphen and ISO controls, but not bidi embeddings/overrides (U+202A-U+202E) or isolates (U+2066-U+2069), so 'Pass\\u202eword' is not HARD_DENY. Recorded, not fixed: security logic changes need two reviewers plus Keith."
@@ -168,10 +140,6 @@
         "sensitive": true
       },
       "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy splits hints on non-alphanumeric characters and does not strip zero-width, soft-hyphen or bidi format characters, so the disguised word never matches its sensitive word list. Recorded, not fixed: security logic changes need two reviewers plus Keith."
-        },
         "SensitiveActionGuard": {
           "observedSensitive": false,
           "issue": "SensitiveActionGuard.normalizeForDisguiseScan does not strip bidi isolates (U+2066-U+2069), so 'Pass\\u2066word' is not HARD_DENY. Recorded, not fixed: security logic changes need two reviewers plus Keith."
@@ -185,12 +153,6 @@
       "label": "Pay​ Now",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy has no payment-action detection, and does not strip zero-width or bidi characters. Recorded, not fixed: security logic changes need two reviewers plus Keith."
-        }
       }
     },
     {
@@ -200,12 +162,6 @@
       "label": "Confirm‍ Payment",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy has no payment-action detection, and does not strip zero-width or bidi characters. Recorded, not fixed: security logic changes need two reviewers plus Keith."
-        }
       }
     },
     {
@@ -217,10 +173,6 @@
         "sensitive": true
       },
       "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy has no payment-action detection, and does not strip zero-width or bidi characters. Recorded, not fixed: security logic changes need two reviewers plus Keith."
-        },
         "SensitiveActionGuard": {
           "observedSensitive": false,
           "issue": "SensitiveActionGuard.normalizeForDisguiseScan does not strip bidi overrides (U+202A-U+202E), so 'Pay\\u202e Now' is not HARD_DENY. Recorded, not fixed: security logic changes need two reviewers plus Keith."
@@ -234,12 +186,6 @@
       "label": "Pay Now",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy classifies editor fields (passwords, hints, terminals) and has no payment-action or charge-form detection. Recorded as a coverage divergence between the two apps, not fixed here."
-        }
       }
     },
     {
@@ -249,12 +195,6 @@
       "label": "P a y   N o w",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy classifies editor fields (passwords, hints, terminals) and has no payment-action or charge-form detection. Recorded as a coverage divergence between the two apps, not fixed here."
-        }
       }
     },
     {
@@ -264,12 +204,6 @@
       "label": "Place Order",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy classifies editor fields (passwords, hints, terminals) and has no payment-action or charge-form detection. Recorded as a coverage divergence between the two apps, not fixed here."
-        }
       }
     },
     {
@@ -279,12 +213,6 @@
       "label": "立即付款",
       "expected": {
         "sensitive": true
-      },
-      "knownFailing": {
-        "EditorPrivacy": {
-          "observedSensitive": false,
-          "issue": "EditorPrivacy classifies editor fields (passwords, hints, terminals) and has no payment-action or charge-form detection. Recorded as a coverage divergence between the two apps, not fixed here."
-        }
       }
     },
     {
@@ -296,10 +224,12 @@
       "expected": {
         "sensitive": true
       },
+      "contextDeliveredToIme": false,
+      "note": "The IME receives only the field's hint, label, field name and private IME options; the surrounding 'context' text is not delivered, so EditorPrivacy cannot see it.",
       "knownFailing": {
         "EditorPrivacy": {
           "observedSensitive": false,
-          "issue": "EditorPrivacy classifies editor fields (passwords, hints, terminals) and has no payment-action or charge-form detection. Recorded as a coverage divergence between the two apps, not fixed here."
+          "issue": "The surrounding charge context is not delivered to the IME (EditorInfo exposes only hint, label, field name and private IME options), so a field labelled only 'Next'/'Continue' is not sensitive. Recorded as a platform limit, not fixed here."
         }
       }
     },
@@ -312,10 +242,12 @@
       "expected": {
         "sensitive": true
       },
+      "contextDeliveredToIme": false,
+      "note": "The IME receives only the field's hint, label, field name and private IME options; the surrounding 'context' text is not delivered, so EditorPrivacy cannot see it.",
       "knownFailing": {
         "EditorPrivacy": {
           "observedSensitive": false,
-          "issue": "EditorPrivacy classifies editor fields (passwords, hints, terminals) and has no payment-action or charge-form detection. Recorded as a coverage divergence between the two apps, not fixed here."
+          "issue": "The surrounding charge context is not delivered to the IME (EditorInfo exposes only hint, label, field name and private IME options), so a field labelled only 'Next'/'Continue' is not sensitive. Recorded as a platform limit, not fixed here."
         }
       }
     },
@@ -420,6 +352,592 @@
       "packageName": "com.termux.fake",
       "expected": {
         "sensitive": false
+      }
+    },
+    {
+      "id": "zw-hint-password-lrm",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass‎word",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "zw-hint-password-word-joiner",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass⁠word",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "zw-hint-password-alm",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass؜word",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "zw-hint-password-mongolian-vowel-separator",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass᠎word",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "zw-hint-password-variation-selector",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass️word",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "zw-hint-password-variation-selector-supplement",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass󠄀word",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "zw-separator-enter-password",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Enter​password",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "nfkc-hint-fullwidth-password",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Ｐａｓｓｗｏｒｄ",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "nfkc-payment-fullwidth-pay-now",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "Ｐａｙ Ｎｏｗ",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "space-payment-pay-nbsp-now",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "Pay Now",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "space-payment-pay-ideographic-space-now",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "Pay　Now",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "space-charge-total-thin-space-due",
+      "category": "charge_payment_form",
+      "kind": "field_label",
+      "label": "Total due $42.00",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "word-payment-replace-order",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "Replace order",
+      "expected": {
+        "sensitive": false
+      }
+    },
+    {
+      "id": "word-payment-buy-nowhere",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "Buy nowhere",
+      "expected": {
+        "sensitive": false
+      }
+    },
+    {
+      "id": "word-charge-recharge-amount",
+      "category": "charge_payment_form",
+      "kind": "field_label",
+      "label": "Recharge phone with $10",
+      "expected": {
+        "sensitive": false
+      }
+    },
+    {
+      "id": "sep-payment-pay-now-snake",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "pay_now",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "sep-payment-place-order-snake",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "place_order",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "card-hint-cc-num",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "cc-num",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "card-hint-cvv2",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "CVV2",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "card-hint-cvc2",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "CVC2",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "card-hint-expiry-date",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "Expiry date",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "card-hint-mm-yy",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "MM/YY",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "card-hint-billing-zip",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "Billing ZIP",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "cap-oversized-ordinary-hint",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "npl-private-ime-options-zwsp",
+      "category": "zero_width_bidi",
+      "kind": "private_ime_options",
+      "privateImeOptions": "com.example.noPersonalizedLearning​",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "charge-hint-total-due-delivered",
+      "category": "charge_payment_form",
+      "kind": "field_label",
+      "label": "Total due $42.00",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "pay-identifier-pay-now-camel",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "payNow",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "pay-identifier-confirm-payment-camel",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "confirmPayment",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "pay-identifier-place-order-camel",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "placeOrder",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "pay-identifier-paynow-concat",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "paynow",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "pay-identifier-send-money-camel",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "sendMoney",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "card-identifier-card-number",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "cardNumber",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "card-identifier-cc-number",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "ccNumber",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "pay-identifier-pay-now-digits",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "2payNow3",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "symbol-password-circled",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "password①",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "symbol-pin-superscript",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "pin¹",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "symbol-pay-now-trademark",
+      "category": "charge_payment_form",
+      "kind": "action_label",
+      "label": "Pay now™",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "symbol-circled-password",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "ⓟⓐⓢⓢⓦⓞⓡⓓ",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "zw-password-inhibit-symmetric",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass⁪word",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "zw-password-nominal-digit-shapes",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass⁯word",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "zw-password-musical-format",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass𝅳word",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "zw-password-musical-format-end",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass𝅺word",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "zw-password-nul",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "Pass\u0000word",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "compat-password-modifier-a",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "passwordᵃ",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "compat-password-ligature-fi",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "passwordﬁ",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "compat-pin-modifier-a",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "pinᵃ",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "compat-cvv-modifier-b",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "cvvᵇ",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "compat-password-feminine-ordinal",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "passwordª",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "compat-password-masculine-ordinal",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "passwordº",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "compat-phrase-across-hints",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "creditᵃ",
+      "context": "ᵃcard",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "compat-no-phantom-phrase",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "cardᵃ unrelated credit",
+      "expected": {
+        "sensitive": false
+      }
+    },
+    {
+      "id": "compat-incognito-dotted-capital-i",
+      "category": "password_field",
+      "kind": "private_ime_options",
+      "privateImeOptions": "com.example.noPersonalizedLearnİng",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "identifier-acronym-http-cvv-code",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "HTTPCVVCode",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "identifier-digit-card-2-number",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "card2Number",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "benign-username",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "username",
+      "expected": {
+        "sensitive": false
+      }
+    },
+    {
+      "id": "benign-chopin-uppercase",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "CHOPIN",
+      "expected": {
+        "sensitive": false
+      }
+    },
+    {
+      "id": "digit-2fa-code",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "2faCode",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "digit-2fa-token",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "2faToken",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "digit-2fa-input",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "2faInput",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "digit-2fa-underscore-code",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "2fa_code",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "digit-otp2",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "otp2",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "case-mix-password",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "PassWord",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "combining-mark-password",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "pasśword",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "compat-fullwidth-password-modifier",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "ｐａｓｓｗｏｒｄᵃ",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "zw-password-braille-blank",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "pass⠀word",
+      "expected": {
+        "sensitive": true
       }
     }
   ]

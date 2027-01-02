@@ -920,7 +920,12 @@ class AgenticKeyboardService : InputMethodService(), LifecycleOwner, ViewModelSt
      */
     private fun editorHints(info: EditorInfo?): List<String?> =
         if (info == null) emptyList()
-        else listOf(info.hintText?.toString(), info.label?.toString(), info.fieldName, info.privateImeOptions)
+        else listOf(
+            EditorPrivacy.boundedMetadata(info.hintText),
+            EditorPrivacy.boundedMetadata(info.label),
+            EditorPrivacy.boundedMetadata(info.fieldName),
+            EditorPrivacy.boundedMetadata(info.privateImeOptions)
+        )
 
     private fun twinFieldBlocked(info: EditorInfo?): Boolean {
         if (info == null) return true
@@ -931,7 +936,7 @@ class AgenticKeyboardService : InputMethodService(), LifecycleOwner, ViewModelSt
             imeOptions = info.imeOptions,
             hints = editorHints(info),
             packageName = info.packageName,
-            privateImeOptions = info.privateImeOptions
+            privateImeOptions = EditorPrivacy.boundedMetadata(info.privateImeOptions)
         )
         return TwinPrivacyFilter.blocksCapture(field, twinPrefs.secureApps, ownPackage = packageName)
     }
@@ -1134,7 +1139,7 @@ class AgenticKeyboardService : InputMethodService(), LifecycleOwner, ViewModelSt
             info?.inputType ?: 0,
             info?.imeOptions ?: 0,
             editorHints(info),
-            info?.privateImeOptions
+            EditorPrivacy.boundedMetadata(info?.privateImeOptions)
         )
         refreshClipboardSettings()
         twinFieldBlocked = twinFieldBlocked(info)

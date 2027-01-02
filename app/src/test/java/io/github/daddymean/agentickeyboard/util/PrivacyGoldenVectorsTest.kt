@@ -35,6 +35,8 @@ class PrivacyGoldenVectorsTest {
         val context: String?,
         val inputType: String?,
         val packageName: String?,
+        val privateImeOptions: String?,
+        val contextDeliveredToIme: Boolean,
         val expectedSensitive: Boolean,
         val known: Known?,
     )
@@ -65,6 +67,8 @@ class PrivacyGoldenVectorsTest {
                 context = if (o.has("context")) o.getString("context") else null,
                 inputType = if (o.has("inputType")) o.getString("inputType") else null,
                 packageName = if (o.has("packageName")) o.getString("packageName") else null,
+                privateImeOptions = if (o.has("privateImeOptions")) o.getString("privateImeOptions") else null,
+                contextDeliveredToIme = if (o.has("contextDeliveredToIme")) o.getBoolean("contextDeliveredToIme") else true,
                 expectedSensitive = o.getJSONObject("expected").getBoolean("sensitive"),
                 known = kf?.let { Known(it.getBoolean("observedSensitive"), it.getString("issue")) },
             )
@@ -84,12 +88,15 @@ class PrivacyGoldenVectorsTest {
 
     /** Observed EditorPrivacy decision for one vector. */
     private fun observe(v: Vector): Boolean {
-        val hints: List<String?> = listOfNotNull(v.label, v.context)
+        // Only metadata the IME actually receives is evaluated. A charge-form
+        // "context" shown elsewhere on screen is not delivered to the keyboard.
+        val hints: List<String?> =
+            if (v.contextDeliveredToIme) listOfNotNull(v.label, v.context) else listOfNotNull(v.label)
         return EditorPrivacy.isSensitiveEditor(
             inputType = inputTypeOf(v.inputType),
             imeOptions = 0,
             hints = hints,
-            privateImeOptions = null,
+            privateImeOptions = v.privateImeOptions,
             packageName = v.packageName ?: "com.example.chat",
         )
     }
@@ -137,6 +144,6 @@ class PrivacyGoldenVectorsTest {
     }
 
     companion object {
-        const val PINNED_SHA256 = "b12e356f0791155cbdf9b1853fe0814f2b17763469900ca8e53b835c9dac756d"
+        const val PINNED_SHA256 = "ecfb4636286970971e8971bd3786e9490a39c3580eed191810ed63669017a190"
     }
 }
