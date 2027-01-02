@@ -40,8 +40,9 @@ class EditorPrivacyIdentifierRegressionTest {
 
     @Test
     fun boundariesAreInsertedInOnePass() {
-        assertEquals(listOf("pay", "now"), EditorPrivacy.words("payNow"))
-        assertEquals(listOf("pin", "code"), EditorPrivacy.words("PINCode"))
+        // The case-joined reading adds the unsplit "paynow" token.
+        assertEquals(listOf("pay", "now", "paynow"), EditorPrivacy.words("payNow"))
+        assertEquals(listOf("pin", "code", "pincode"), EditorPrivacy.words("PINCode"))
         assertEquals(listOf("pay", "now"), EditorPrivacy.words("pay_now"))
         assertEquals(listOf("pay", "now"), EditorPrivacy.words("pay-now"))
         assertEquals(listOf("card", "1", "number"), EditorPrivacy.words("card1Number").take(3))

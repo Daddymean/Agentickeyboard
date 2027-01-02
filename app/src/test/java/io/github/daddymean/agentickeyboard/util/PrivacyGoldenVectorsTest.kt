@@ -144,6 +144,6 @@ class PrivacyGoldenVectorsTest {
     }
 
     companion object {
-        const val PINNED_SHA256 = "01acbfeaeb814d6842e043bbaa0bfbf2bacd8cc378e2ba3c1388ff6e4a333571"
+        const val PINNED_SHA256 = "ecfb4636286970971e8971bd3786e9490a39c3580eed191810ed63669017a190"
     }
 }

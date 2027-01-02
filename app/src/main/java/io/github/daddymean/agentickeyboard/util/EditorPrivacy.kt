@@ -168,10 +168,10 @@ object EditorPrivacy {
         val nonAscii = hasNonAscii(raw)
         if (invisible || nonAscii) add(phraseWords(raw, asSpace = true))
         if (hasCompatibilitySymbol(raw)) add(phraseWords(raw, asSpace = false, separateSymbols = false))
-        if (nonAscii) {
-            add(originalAsciiWords(raw))
-            if (invisible) add(originalAsciiWords(removeInvisible(raw)))
-        }
+        // Always include the original reading (see words()).
+        add(originalAsciiWords(raw))
+        if (invisible) add(originalAsciiWords(removeInvisible(raw)))
+        for (extra in extraReadings(raw)) add(tokenTexts(insertWordBoundaries(extra)))
     }
 
     private fun phraseWords(raw: String, asSpace: Boolean, separateSymbols: Boolean = true): List<String> =
@@ -212,7 +212,9 @@ object EditorPrivacy {
             cp == 0x115F || cp == 0x1160 || cp == 0x3164 || cp == 0xFFA0 ||
             cp in 0xFE00..0xFE0F ||
             cp in 0xE0100..0xE01EF ||
-            cp in 0xE0000..0xE007F
+            cp in 0xE0000..0xE007F ||
+            // Less common blanks and invisible format characters.
+            cp == 0x2800 || cp == 0x17B4 || cp == 0x17B5 || cp in 0xFFF9..0xFFFB
 
     /** Unicode spaces treated as ordinary whitespace (plus Character whitespace/space chars). */
     private fun isUnicodeSpace(cp: Int): Boolean =
@@ -369,16 +371,108 @@ object EditorPrivacy {
         // NFKC can join an adjacent non-ASCII character to a word. Retain the
         // original ASCII-token reading as an additional check, so normalization
         // does not lose labels that the unnormalized matcher recognised.
-        if (hasNonAscii(raw)) {
-            val original = originalAsciiWords(raw)
-            if (original.isNotEmpty() && original != removed && original != result) result = result + original
-            if (hasInvisible(raw)) {
-                val withoutInvisible = originalAsciiWords(removeInvisible(raw))
-                if (withoutInvisible.isNotEmpty() && withoutInvisible != original &&
-                    withoutInvisible != removed) result = result + withoutInvisible
-            }
+        // Always keep the original reading, also for plain ASCII: the
+        // letter/digit split turns "2faCode" into [2, fa, code], while main's
+        // camelCase-only split kept the sensitive token "2fa".
+        val original = originalAsciiWords(raw)
+        if (original.isNotEmpty() && original != removed && original != result) result = result + original
+        if (hasInvisible(raw)) {
+            val withoutInvisible = originalAsciiWords(removeInvisible(raw))
+            if (withoutInvisible.isNotEmpty() && withoutInvisible != original &&
+                withoutInvisible != removed) result = result + withoutInvisible
+        }
+        for (extra in extraReadings(raw)) {
+            val w = tokenTexts(insertWordBoundaries(extra))
+            if (w.isNotEmpty() && w != removed) result = result + w
         }
         return result
+    }
+
+    /**
+     * Additional linear readings, each checked alongside the others:
+     * - combining marks removed (NFD, drop marks, NFKC), so "pass" + U+0301 + "word"
+     *   reads as password;
+     * - compatibility letters NFKC-mapped one code point at a time while
+     *   modifier letters, ordinals and ligatures become separators, so a
+     *   fullwidth "password" followed by a modifier letter keeps its boundary;
+     * - the original text with case boundaries not split, so mixed-case
+     *   spellings such as PassWord or PASSword read as one word.
+     */
+    private fun extraReadings(raw: String): List<String> {
+        val out = ArrayList<String>(3)
+        stripCombiningMarks(raw)?.let { out += it }
+        separateAnnotationLetters(raw)?.let { out += it }
+        out += caseJoinedText(raw)
+        return out
+    }
+
+    private fun isCombiningMark(cp: Int): Boolean = when (Character.getType(cp).toByte()) {
+        Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK -> true
+        else -> false
+    }
+
+    private fun stripCombiningMarks(raw: String): String? {
+        val decomposed = Normalizer.normalize(raw, Normalizer.Form.NFD)
+        var found = false
+        var i = 0
+        while (i < decomposed.length) {
+            val cp = decomposed.codePointAt(i)
+            i += Character.charCount(cp)
+            if (isCombiningMark(cp)) { found = true; break }
+        }
+        if (!found) return null
+        val sb = StringBuilder(decomposed.length)
+        i = 0
+        while (i < decomposed.length) {
+            val cp = decomposed.codePointAt(i)
+            i += Character.charCount(cp)
+            if (!isCombiningMark(cp)) sb.appendCodePoint(cp)
+        }
+        return Normalizer.normalize(sb.toString(), Normalizer.Form.NFKC)
+    }
+
+    /** Modifier letters, feminine/masculine ordinals and Latin ligatures that NFKC turns into letters. */
+    private fun isAnnotationLetter(cp: Int): Boolean {
+        if (cp < 0x80) return false
+        if (cp == 0x00AA || cp == 0x00BA || cp in 0xFB00..0xFB06) return true
+        return Character.getType(cp) == Character.MODIFIER_LETTER.toInt()
+    }
+
+    private fun separateAnnotationLetters(raw: String): String? {
+        var found = false
+        var i = 0
+        while (i < raw.length) {
+            val cp = raw.codePointAt(i)
+            i += Character.charCount(cp)
+            if (isAnnotationLetter(cp)) { found = true; break }
+        }
+        if (!found) return null
+        val sb = StringBuilder(raw.length + 8)
+        i = 0
+        while (i < raw.length) {
+            val cp = raw.codePointAt(i)
+            i += Character.charCount(cp)
+            if (isAnnotationLetter(cp)) {
+                sb.append(' ')
+            } else {
+                sb.append(Normalizer.normalize(String(Character.toChars(cp)), Normalizer.Form.NFKC))
+            }
+        }
+        return sb.toString()
+    }
+
+    /** Like [originalAsciiText] but without splitting camelCase, so PassWord -> password. */
+    private fun caseJoinedText(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        for (c in raw) {
+            when {
+                lower(c) || digit(c) -> sb.append(c)
+                upper(c) -> sb.append((c.code + ('a'.code - 'A'.code)).toChar())
+                c == 'K' -> sb.append('k')
+                else -> sb.append(' ')
+            }
+        }
+        return sb.toString()
     }
 
     private fun hasNonAscii(raw: String): Boolean = raw.any { it.code >= 0x80 }

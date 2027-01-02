@@ -858,6 +858,87 @@
       "expected": {
         "sensitive": false
       }
+    },
+    {
+      "id": "digit-2fa-code",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "2faCode",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "digit-2fa-token",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "2faToken",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "digit-2fa-input",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "2faInput",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "digit-2fa-underscore-code",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "2fa_code",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "digit-otp2",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "otp2",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "case-mix-password",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "PassWord",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "combining-mark-password",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "pasśword",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "compat-fullwidth-password-modifier",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "ｐａｓｓｗｏｒｄᵃ",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "zw-password-braille-blank",
+      "category": "zero_width_bidi",
+      "kind": "field_label",
+      "label": "pass⠀word",
+      "expected": {
+        "sensitive": true
+      }
     }
   ]
 }
