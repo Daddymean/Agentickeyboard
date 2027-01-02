@@ -36,3 +36,7 @@ and derives tap centers from the live rows. Missing or inconsistent layouts
 fail closed, and duplicate matches remain ambiguous. Every tap is still checked
 against the independent editor buffer. This fallback is for the pinned APK;
 fixing the keyboard's own accessibility labels is a separate app change.
+
+The bottom command row can overlap the system navigation controls. When the
+Space key's center falls within that area, the fixture taps the upper portion
+of the same Space key. If no unobstructed portion remains, the test fails.

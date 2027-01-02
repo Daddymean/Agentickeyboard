@@ -8,6 +8,7 @@ import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.InputDevice;
+import android.view.WindowInsets;
 import android.view.MotionEvent;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -102,8 +103,54 @@ public final class KeyboardCheck extends Instrumentation {
         throw new AssertionError("unique key unavailable");
     }
 
+    private boolean tapAttempted;
+
+    private int navigationTop(AccessibilityNodeInfo node, int current) {
+        if (node == null) return current;
+        String id = node.getViewIdResourceName();
+        if (node.isVisibleToUser() && ("android:id/input_method_nav_back".equals(id)
+                || "android:id/input_method_nav_home".equals(id)
+                || "android:id/input_method_nav_ime_switcher".equals(id))) {
+            Rect b = new Rect();
+            node.getBoundsInScreen(b);
+            if (!b.isEmpty()) current = Math.min(current, b.top);
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            current = navigationTop(node.getChild(i), current);
+        }
+        return current;
+    }
+
+    // The pinned IME can extend its bottom row into the system navigation area.
+    // Keep the real touch event inside the same Space key, above those controls.
+    private KeyTree.Bounds aboveNavigation(KeyTree.Bounds key) {
+        int bottomLimit = activity.getWindowManager().getCurrentWindowMetrics().getBounds().bottom;
+        final int[] inset = new int[1];
+        runOnMainSync(() -> {
+            WindowInsets insets = activity.getWindow().getDecorView().getRootWindowInsets();
+            if (insets != null) {
+                inset[0] = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+            }
+        });
+        int navTop = bottomLimit - inset[0];
+        for (AccessibilityWindowInfo window : automation.getWindows()) {
+            if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                navTop = navigationTop(window.getRoot(), navTop);
+            }
+        }
+        if (key.centerY() < navTop) return key;
+        if (key.top >= navTop - 1) {
+            detail = "space_covered_by_navigation";
+            throw new AssertionError("space covered by navigation");
+        }
+        return new KeyTree.Bounds(key.left, key.top, key.right, navTop);
+    }
+
     private void tap(String label) {
+        tapAttempted = false;
         KeyTree.Bounds r = key(label);
+        if ("Space".equals(label)) r = aboveNavigation(r);
+        tapAttempted = true;
         long time = SystemClock.uptimeMillis();
         MotionEvent down = MotionEvent.obtain(time, time, MotionEvent.ACTION_DOWN,
                 r.centerX(), r.centerY(), 0);
@@ -128,7 +175,7 @@ public final class KeyboardCheck extends Instrumentation {
             automation = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
             AccessibilityServiceInfo info = automation.getServiceInfo();
             if (info == null) throw new AssertionError("automation service info unavailable");
-            info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+            info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
             automation.setServiceInfo(info);
             Intent intent = new Intent(getTargetContext(), EditorActivity.class);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -169,6 +216,14 @@ public final class KeyboardCheck extends Instrumentation {
         } catch (Throwable e) {
             // Never return user/screen/editor text, stack traces or exception messages.
             result.putString("qa_failure", e.getClass().getSimpleName());
+            if ("space".equals(stage) && "editor_focus_missing".equals(detail)) {
+                final String[] buffer = new String[1];
+                runOnMainSync(() -> buffer[0] = activity.editor.getText().toString());
+                if (!tapAttempted) detail = "space_focus_missing_before_tap";
+                else if ("x keyboard ".equals(buffer[0])) detail = "space_focus_missing_corrected";
+                else if ("x eyboard".equals(buffer[0])) detail = "space_focus_missing_unchanged";
+                else detail = "space_focus_missing_after_tap";
+            }
             result.putString("qa_detail", detail);
         } finally {
             result.putString("qa_stage", stage);
