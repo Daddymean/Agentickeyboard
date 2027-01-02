@@ -141,7 +141,7 @@ class AgenticKeyboardApplication : Application() {
                 }
                 if (BuildConfig.DEBUG && io.github.daddymean.agentickeyboard.util.LocalSpelling.shared.isLoaded) {
                     runCatching {
-                        java.io.File(filesDir, "qa-dictionary-ready").writeText(Process.myPid().toString())
+                        java.io.File(filesDir, "qa-dictionary-ready").writeText(android.os.Process.myPid().toString())
                     }
                 }
             } catch (e: Exception) {
