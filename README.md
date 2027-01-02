@@ -147,3 +147,7 @@ Unit tests (Robolectric, Roborazzi screenshots, and plain JUnit) live in
 Covered areas: cloud request redaction, privacy-aware export, JSON integrity,
 swipe-to-type decoding, keyboard layout screenshots, and how the keyboard sizes
 itself to portrait, landscape and split-screen windows.
+
+## License
+
+Licensed under [Apache-2.0](LICENSE), except for third-party and separately marked components described in [NOTICE](NOTICE).
