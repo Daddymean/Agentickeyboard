@@ -740,6 +740,124 @@
       "expected": {
         "sensitive": true
       }
+    },
+    {
+      "id": "compat-password-modifier-a",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "passwordᵃ",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "compat-password-ligature-fi",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "passwordﬁ",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "compat-pin-modifier-a",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "pinᵃ",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "compat-cvv-modifier-b",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "cvvᵇ",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "compat-password-feminine-ordinal",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "passwordª",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "compat-password-masculine-ordinal",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "passwordº",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "compat-phrase-across-hints",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "creditᵃ",
+      "context": "ᵃcard",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "compat-no-phantom-phrase",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "cardᵃ unrelated credit",
+      "expected": {
+        "sensitive": false
+      }
+    },
+    {
+      "id": "compat-incognito-dotted-capital-i",
+      "category": "password_field",
+      "kind": "private_ime_options",
+      "privateImeOptions": "com.example.noPersonalizedLearnİng",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "identifier-acronym-http-cvv-code",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "HTTPCVVCode",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "identifier-digit-card-2-number",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "card2Number",
+      "expected": {
+        "sensitive": true
+      }
+    },
+    {
+      "id": "benign-username",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "username",
+      "expected": {
+        "sensitive": false
+      }
+    },
+    {
+      "id": "benign-chopin-uppercase",
+      "category": "password_field",
+      "kind": "field_label",
+      "label": "CHOPIN",
+      "expected": {
+        "sensitive": false
+      }
     }
   ]
 }

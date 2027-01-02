@@ -115,9 +115,67 @@ object EditorPrivacy {
         if (hasOversizedMetadata(hints)) return true
         val w = hintWords(hints)
         if (w.any { it in SENSITIVE_WORDS }) return true
-        if (SENSITIVE_PHRASES.any { p -> w.windowed(p.size).any { it == p } }) return true
+        // Single tokens are checked against the union of all readings, but a
+        // phrase must match one coherent reading path through the metadata
+        // fields. Concatenating alternative readings of the same field would
+        // both miss phrases split across fields ("creditᵃ", "ᵃcard")
+        // and invent phrases ("cardᵃ unrelated credit").
+        // The union prefilter keeps ordinary hints on the cheap path.
+        val candidates = SENSITIVE_PHRASES.filter { phrase -> phrase.all { it in w } }
+        if (candidates.isNotEmpty() && hasSensitivePhrase(hints.filterNotNull(), candidates)) return true
         return hints.any { it != null && it.length <= MAX_METADATA_CHARS && isExpiryFieldLabel(it) }
     }
+
+    private fun hasSensitivePhrase(hints: List<String>, candidates: List<List<String>>): Boolean {
+        // Walk the metadata fields in order. For each field, every reading is a
+        // separate alternative; only a phrase prefix carried over from earlier
+        // fields is combined with it. Carried state is limited to the proper
+        // prefixes of the candidate phrases (all current phrases are two
+        // words), so the work is linear in the metadata size and the number of
+        // fields, and empty fields simply carry the prefix across.
+        val prefixes = candidates.flatMap { phrase ->
+            (1 until phrase.size).map { phrase.take(it) }
+        }.toSet()
+        val tailSize = candidates.maxOf { it.size } - 1
+        fun containsPhrase(tokens: List<String>): Boolean =
+            candidates.any { phrase -> tokens.windowed(phrase.size).any { it == phrase } }
+
+        var tails: Set<List<String>> = setOf(emptyList())
+        for (hint in hints) {
+            val nextTails = mutableSetOf<List<String>>()
+            for (rawReading in phraseReadings(hint)) {
+                // A bare number between phrase words ("card2Number") does not
+                // break the phrase.
+                val reading = rawReading.filterNot { t -> t.all(::digit) }
+                if (containsPhrase(reading)) return true
+                for (tail in tails) {
+                    if (tail.isNotEmpty() && containsPhrase(tail + reading.take(tailSize))) return true
+                    val tokens = tail + reading
+                    val suffix = prefixes.filter { tokens.size >= it.size && tokens.takeLast(it.size) == it }
+                        .maxByOrNull { it.size }
+                    nextTails += suffix ?: emptyList()
+                }
+            }
+            tails = nextTails
+        }
+        return false
+    }
+
+    /** Every tokenization of one metadata string that [words] would produce, kept separate. */
+    private fun phraseReadings(raw: String): Set<List<String>> = buildSet {
+        add(phraseWords(raw, asSpace = false))
+        val invisible = hasInvisible(raw)
+        val nonAscii = hasNonAscii(raw)
+        if (invisible || nonAscii) add(phraseWords(raw, asSpace = true))
+        if (hasCompatibilitySymbol(raw)) add(phraseWords(raw, asSpace = false, separateSymbols = false))
+        if (nonAscii) {
+            add(originalAsciiWords(raw))
+            if (invisible) add(originalAsciiWords(removeInvisible(raw)))
+        }
+    }
+
+    private fun phraseWords(raw: String, asSpace: Boolean, separateSymbols: Boolean = true): List<String> =
+        tokenTexts(insertWordBoundaries(cleanCopy(raw, asSpace, separateSymbols)))
 
     /** A number field whose hint mentions a code (SMS / authenticator codes). */
     fun isOneTimeCode(inputType: Int, hints: List<String?>): Boolean =
@@ -360,7 +418,8 @@ object EditorPrivacy {
                 lower(c) || digit(c) -> sb.append(c)
                 upper(c) -> sb.append((c.code + ('a'.code - 'A'.code)).toChar())
                 c == '\u212A' -> sb.append('k')
-                c == '\u0130' -> sb.append("i ")
+                // U+0130 lower-cases to "i" plus a combining dot, which splits the token.
+                c == '\u0130' -> sb.append(" i ")
                 else -> sb.append(' ')
             }
         }
@@ -375,8 +434,44 @@ object EditorPrivacy {
         val split = tokenTexts(insertWordBoundaries(cleaned))
         // Preserve mixed letter/digit tokens such as cvv2, cvn2 and 2fa.
         val mixed = tokenTexts(cleaned).filter { t -> t.any(::digit) && t.any(::lower) }
-        return if (mixed.isEmpty()) split else split + mixed
+        val base = if (mixed.isEmpty()) split else split + mixed
+        // Adjacent acronyms are not split by the camelCase rules (HTTPCVVCode ->
+        // httpcvv, code). Also expose a sensitive word found inside such a run.
+        val embedded = acronymEmbeddedWords(cleaned)
+        return if (embedded.isEmpty()) base else base + embedded
     }
+
+    /**
+     * Sensitive words embedded in a run of upper-case letters that the
+     * camelCase rules leave joined, e.g. HTTPCVVCode -> cvv. Only runs of
+     * upper-case letters and digits are searched. Linear: each run is compared
+     * against a fixed, short word list.
+     */
+    private fun acronymEmbeddedWords(cleaned: String): List<String> {
+        val out = ArrayList<String>()
+        var i = 0
+        while (i < cleaned.length) {
+            if (!upper(cleaned[i])) { i++; continue }
+            val start = i
+            var letters = 0
+            while (i < cleaned.length && (upper(cleaned[i]) || digit(cleaned[i]))) {
+                if (upper(cleaned[i])) letters++
+                i++
+            }
+            if (letters < 2) continue
+            val run = cleaned.substring(start, i).lowercase(Locale.ROOT)
+            for (w in ACRONYM_EMBEDDED_WORDS) {
+                if (run.length > w.length && run.contains(w)) out += w
+            }
+        }
+        return out
+    }
+
+    // Short words that occur inside ordinary upper-case words are left out:
+    // PIN (CHOPIN), SSN (CROSSNUMBER), IBAN (IBANEZ), OTP, TOTP and MFA.
+    private val ACRONYM_EMBEDDED_WORDS = listOf(
+        "password", "passwd", "passcode", "passphrase", "cvv", "cvc", "csc"
+    )
 
     private val SENSITIVE_WORDS = setOf(
         "password", "passwd", "passcode", "passphrase", "pin", "otp", "totp", "cvv", "cvc", "csc",
@@ -600,6 +695,12 @@ object EditorPrivacy {
     fun privateImeOptionsRequestNoPersonalizedLearning(privateImeOptions: String?): Boolean {
         if (privateImeOptions.isNullOrBlank()) return false
         if (privateImeOptions.length > MAX_METADATA_CHARS) return true
+        // Keep the original case-insensitive comparison as well: U+0130 and
+        // U+0131 match "i" case-insensitively, but lower-casing turns U+0130
+        // into "i" plus a combining dot, which the normalized check misses.
+        if (privateImeOptions.split(',').any { token ->
+                token.trim().endsWith("noPersonalizedLearning", ignoreCase = true)
+            }) return true
         val cleaned = normalizeMetadata(privateImeOptions, invisibleAsSpace = false)
         return cleaned.split(',').any { token ->
             token.trim().endsWith("nopersonalizedlearning")
