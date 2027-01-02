@@ -36,7 +36,10 @@ class DiagnosticsPrivacyTest {
     fun manifestAddsNoPermissionsAndKeepsTheScreenPrivate() {
         val manifest = parse("AndroidManifest.xml")
         val permissions = manifest.getElementsByTagName("uses-permission").let { nodes ->
-            (0 until nodes.length).map { (nodes.item(it) as Element).getAttributeNS(ANDROID_NS, "name") }.toSet()
+            (0 until nodes.length).map { nodes.item(it) as Element }
+                // A tools:node="remove" entry deletes a permission a library tries to merge; it declares nothing.
+                .filter { it.getAttributeNS(TOOLS_NS, "node") != "remove" }
+                .map { it.getAttributeNS(ANDROID_NS, "name") }.toSet()
         }
         assertEquals(allowedPermissions, permissions)
 
@@ -77,5 +80,6 @@ class DiagnosticsPrivacyTest {
 
     companion object {
         private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
+        private const val TOOLS_NS = "http://schemas.android.com/tools"
     }
 }

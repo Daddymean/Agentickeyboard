@@ -430,6 +430,19 @@ fun PlaygroundTab(viewModel: KeyboardViewModel, onNavigateToShortcuts: () -> Uni
             }
         }
 
+        // --- BENTO GRID CARD: Cross-Project Roadmap Additions Lab ---
+        item {
+            RoadmapAdditionsCard(
+                viewModel = viewModel,
+                currentSandboxText = testText,
+                onInsertWord = { word ->
+                    val sep = if (testText.isEmpty() || testText.last().isWhitespace()) "" else " "
+                    testText = "$testText$sep$word "
+                    viewModel.setInputText(testText)
+                }
+            )
+        }
+
         // --- BENTO GRID CARD: Keyboard Panel Card ---
         item {
             Card(

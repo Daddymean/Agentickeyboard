@@ -67,7 +67,25 @@ class KeyboardSettings(context: Context) {
         const val KEY_LOCAL_GEMMA_SIZE_ACK = "local_gemma_e2b_size_ack"
         const val KEY_TOUCH_CALIBRATION = "touch_calibration_v1"
         const val KEY_CORRECTIONS_SEEDED = "starter_corrections_seeded"
+        const val KEY_OFFLINE_DICTATION_ENABLED = "offline_dictation_enabled"
+        const val KEY_DICTATION_PUNCTUATION_ENABLED = "dictation_punctuation_enabled"
+        const val KEY_OFFLINE_BIGRAM_PREDICT_ENABLED = "offline_bigram_predict_enabled"
     }
+
+    /** Single-engine on-device Parakeet LiteRT NPU dictation. Off until model weights are staged. */
+    var isOfflineDictationEnabled: Boolean
+        get() = prefs.getBoolean(KEY_OFFLINE_DICTATION_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_OFFLINE_DICTATION_ENABLED, value).apply()
+
+    /** Optional non-generative Punct punctuation and casing restorer for offline dictation. */
+    var isDictationPunctuationEnabled: Boolean
+        get() = prefs.getBoolean(KEY_DICTATION_PUNCTUATION_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_DICTATION_PUNCTUATION_ENABLED, value).apply()
+
+    /** Offline sentence-opener + bigram next-word prediction and contextual glide rescoring (Wave 4B). Off by default (opt-in). */
+    var isOfflineBigramPredictEnabled: Boolean
+        get() = prefs.getBoolean(KEY_OFFLINE_BIGRAM_PREDICT_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_OFFLINE_BIGRAM_PREDICT_ENABLED, value).apply()
 
     /** Per-letter normalized tap offsets only; no typed text or raw touch history. */
     var touchCalibration: String

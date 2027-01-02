@@ -31,6 +31,10 @@ android {
     buildConfigField("String", "GEMINI_MODEL", "\"gemini-3.5-flash\"")
   }
 
+  androidResources {
+    noCompress += listOf("tflite", "litertlm")
+  }
+
   signingConfigs {
     create("release") {
       val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
@@ -65,11 +69,6 @@ android {
       if (uploadKeystore.exists()) {
         signingConfig = signingConfigs.getByName("release")
       }
-      // LiteRT-LM ships arm64-v8a + x86_64 native libs (~22 MB + ~26 MB).
-      // Release phones are arm64; drop the emulator ABI to shrink the APK.
-      ndk {
-        abiFilters += "arm64-v8a"
-      }
     }
     debug {
       // Model bake-off harness (src/debug/.../bench). Off by default; only a
@@ -82,13 +81,24 @@ android {
       if (file("${rootDir}/debug.keystore").exists()) {
         signingConfig = signingConfigs.getByName("debugConfig")
       }
-      // Keep x86_64 so the emulator still loads LiteRT-LM; drop 32-bit ABIs
-      // that the AAR does not ship anyway (digitalink still would).
-      ndk {
-        abiFilters += listOf("arm64-v8a", "x86_64")
-      }
     }
   }
+  // ABI splits replace the old ndk abiFilters (AGP rejects setting both).
+  // LiteRT-LM ships arm64-v8a (~22 MB) + x86_64 (~26 MB) native libs.
+  // ABI splits: one APK per ABI instead of bundling every ABI in one APK.
+  // Phone installs use the arm64-v8a APK; the x86_64 APK is for emulators.
+  // No per-ABI versionCode offset, so every split keeps defaultConfig.versionCode
+  // and installs in place over the previous universal APK.
+  // Output names become app-<abi>-<buildType>.apk (no app-<buildType>.apk).
+  splits {
+    abi {
+      isEnable = true
+      reset()
+      include("arm64-v8a", "x86_64")
+      isUniversalApk = false
+    }
+  }
+
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
@@ -163,6 +173,9 @@ dependencies {
   implementation(libs.litertlm.android) {
     exclude(group = "org.jetbrains.kotlin", module = "kotlin-reflect")
   }
+  // LiteRT 2.4.2 and the Google Tensor NPU runtime are deferred until a real Parakeet decoder exists.
+  // LiteRT pulled in proprietary Google Play delivery libraries and FOREGROUND_SERVICE_DATA_SYNC,
+  // and the Tensor runtime ships under redistribution-restricted terms (PR #274 review).
   implementation(libs.moshi.core)
   // KEYBOARD-048: SQLCipher 4 (BSD-3-Clause, Zetetic LLC) encrypts agentic_keyboard_database
   // with a random key wrapped by the Android Keystore; see db/KeyboardDbCrypto.kt.
