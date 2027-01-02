@@ -139,6 +139,11 @@ class AgenticKeyboardApplication : Application() {
                     io.github.daddymean.agentickeyboard.util.LocalSpelling.shared =
                         io.github.daddymean.agentickeyboard.util.LocalSpelling(words.take(10_000), knownOnly, extra)
                 }
+                if (BuildConfig.DEBUG && io.github.daddymean.agentickeyboard.util.LocalSpelling.shared.isLoaded) {
+                    runCatching {
+                        java.io.File(filesDir, "qa-dictionary-ready").writeText(android.os.Process.myPid().toString())
+                    }
+                }
             } catch (e: Exception) {
                 SafeLog.w("AgenticKeyboardApp", "Swipe dictionary unavailable, using built-in fallback", e)
             }

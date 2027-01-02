@@ -114,6 +114,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
@@ -196,6 +197,16 @@ class AgenticKeyboardService : InputMethodService(), LifecycleOwner, ViewModelSt
             this,
             KeyboardViewModelFactory(repository, settings, contextClient)
         )[KeyboardViewModel::class.java]
+        if (io.github.daddymean.agentickeyboard.BuildConfig.DEBUG) {
+            serviceScope.launch {
+                viewModel.learnedCorrections.first { list ->
+                    list.any { it.typo == "teh" && it.correction == "the" }
+                }
+                runCatching {
+                    java.io.File(filesDir, "qa-corrections-ready").writeText(android.os.Process.myPid().toString())
+                }
+            }
+        }
         serviceScope.launch(Dispatchers.Main) {
             ConversationCaptureService.invalidations.collect {
                 if (conversationContext.value.active || conversationContext.value.pending != null) {

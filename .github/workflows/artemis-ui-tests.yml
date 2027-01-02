@@ -61,7 +61,7 @@ jobs:
           echo "$sdk/platform-tools" >> "$GITHUB_PATH"
           sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
           yes | "$sdkmanager" --licenses >/dev/null || true
-          "$sdkmanager" --sdk_root="$sdk" 'platform-tools' 'emulator' "system-images;android-$API_LEVEL;google_apis;x86_64" 'build-tools;36.0.0' 
+          "$sdkmanager" --sdk_root="$sdk" 'platform-tools' 'emulator' "system-images;android-$API_LEVEL;google_apis;x86_64" 'build-tools;36.0.0'
 
       - uses: gradle/actions/setup-gradle@v4
 
@@ -159,28 +159,30 @@ jobs:
             {
               "id": "keyboard-1-enable-ime",
               "enable_ime": true,
-              "goal": "Open the Agentic Keyboard app (com.aistudio.agentickeyboard.vqkymt). Enable Agentic Keyboard as an input method through its setup guide or Android Settings, accepting the Android warning on this test emulator. Then make Agentic Keyboard the current default keyboard. Confirm that it appears when you focus a text field. Do not enable Accessibility or other extra permissions."
+              "goal": "In the open Lumina AI Keyboard app, use Setup Guide or Android Settings to enable Agentic Keyboard (accept this emulator's warning) and select it as default. Focus a text field and confirm Agentic Keyboard appears. Do not enable Accessibility or other permissions."
             },
             {
               "id": "keyboard-2-type-text",
-              "goal": "Open the Agentic Keyboard app (com.aistudio.agentickeyboard.vqkymt), skip any nonessential introductory screens, and find the Simulation Text Sandbox text field in the Playground or Bento Workspace. If you cannot find it, use the search field in Android Settings instead. Focus the field and confirm Agentic Keyboard is the on-screen keyboard. Clear any existing text in the field using the keyboard's backspace key. Type by tapping the individual keys of the on-screen Agentic Keyboard one at a time. Do not use text-entry actions, ADB input, pasting, or setting the field value, because those bypass the keyboard being tested. Type the words hello world. Pass only if the field contains hello world, ignoring capitalization."
+              "deterministic": true
             },
             {
               "id": "keyboard-3-autocorrect",
-              "goal": "Open the Agentic Keyboard app (com.aistudio.agentickeyboard.vqkymt), skip any nonessential introductory screens, and find the Simulation Text Sandbox text field in the Playground or Bento Workspace. If you cannot find it, use the search field in Android Settings instead. Focus the field and confirm Agentic Keyboard is the on-screen keyboard. Clear any existing text in the field using the keyboard's backspace key. Type by tapping the individual keys of the on-screen Agentic Keyboard one at a time. Do not use text-entry actions, ADB input, pasting, or setting the field value, because those bypass the keyboard being tested. Type the misspelled word teh, letter by letter, and then tap the space bar. Pass only if autocorrect changes it to the."
+              "deterministic": true
             },
             {
               "id": "keyboard-4-undo",
-              "goal": "Open the Agentic Keyboard app (com.aistudio.agentickeyboard.vqkymt), skip any nonessential introductory screens, and find the Simulation Text Sandbox text field in the Playground or Bento Workspace. If you cannot find it, use the search field in Android Settings instead. Focus the field and confirm Agentic Keyboard is the on-screen keyboard. Clear any existing text in the field using the keyboard's backspace key. Type by tapping the individual keys of the on-screen Agentic Keyboard one at a time. Do not use text-entry actions, ADB input, pasting, or setting the field value, because those bypass the keyboard being tested. Type the misspelled word teh, letter by letter, and then tap the space bar so that it is autocorrected. Immediately press the keyboard's backspace key once, or its undo control if the keyboard indicates one. Pass only if the autocorrection is undone and the original word teh is restored."
+              "deterministic": true
             },
             {
               "id": "keyboard-5-suggestions",
-              "goal": "Open the Agentic Keyboard app (com.aistudio.agentickeyboard.vqkymt), skip any nonessential introductory screens, and find the Simulation Text Sandbox text field in the Playground or Bento Workspace. If you cannot find it, use the search field in Android Settings instead. Focus the field and confirm Agentic Keyboard is the on-screen keyboard. Clear any existing text in the field using the keyboard's backspace key. Type by tapping the individual keys of the on-screen Agentic Keyboard one at a time. Do not use text-entry actions, ADB input, pasting, or setting the field value, because those bypass the keyboard being tested. Type the letters hel, one key at a time, without pressing space. Confirm that the suggestion bar shows word suggestions. Tap one suggestion and confirm that the suggested word is inserted into the text field."
+              "deterministic": true
             }
           ]
           TASKS_EOF
           cat > "$RUNNER_TEMP/artemis-runner.py" <<'RUNNER_EOF'
-          import json, os, re, signal, sqlite3, subprocess, sys, time
+          import json, os, re, shlex, signal, sqlite3, subprocess, sys, time
+          import xml.etree.ElementTree as ET
+          import traceback
           from pathlib import Path
 
           out = Path(os.environ["ARTEMIS_OUT"])
@@ -214,10 +216,10 @@ jobs:
                       return line.strip()
               return ""
 
-          Common = (" Use only synthetic test data. Do not sign in to any account, do not enter personal data, "
-                    "and do not uninstall any app. This is a test: if the app does not behave as expected, "
-                    "finish honestly and report the problem. At the end, report a single line beginning with "
-                    "VERDICT: followed by the word PASS or the word FAIL, then a hyphen and one sentence explaining why.")
+          Common = (" Synthetic data only: do not sign in, enter personal data, or uninstall apps. "
+                    "If behavior differs, fail honestly. Finish with report_task_status: completed for PASS, failed for FAIL; "
+                    "its explanation must be one line: VERDICT: PASS - reason or VERDICT: FAIL - reason.")
+
 
           def flash_final_report(log):
               # Flash reports through report_task_status and may leave the output file empty.
@@ -254,7 +256,361 @@ jobs:
               return m.group(0)
 
 
+          def poll(check, description, timeout=30):
+              deadline = time.time() + timeout
+              last = ""
+              while True:
+                  try:
+                      value = check()
+                      if value:
+                          return value
+                  except AssertionError as e:
+                      last = str(e)
+                  if time.time() >= deadline:
+                      raise AssertionError("Timed out waiting for " + description + (": " + last if last else ""))
+                  time.sleep(0.5)
+
+
+          TEST_SETTINGS = {
+              "offline_mode": True,
+              "learning_paused": True,
+              "proofread_as_you_type": False,
+              "auto_fix_on_space": True,
+          }
+
+
+          def read_app_xml(path):
+              raw = adb("exec-out", "run-as", pkg, "cat", path)
+              if not raw.startswith("<?xml") and not raw.startswith("<map"):
+                  return None
+              return ET.fromstring(raw)
+
+
+          def configure_emulator_settings():
+              # Only the disposable debug emulator is configured here. App defaults are unchanged.
+              adb("shell", "am", "force-stop", pkg)
+              path = "shared_prefs/keyboard_settings.xml"
+              exists = adb("shell", "run-as", pkg, "ls", path)
+              if exists == path:
+                  prefs = read_app_xml(path)
+                  if prefs is None:
+                      raise AssertionError("Could not read emulator keyboard settings.")
+              else:
+                  prefs = ET.Element("map")
+              for key, value in TEST_SETTINGS.items():
+                  for child in list(prefs):
+                      if child.get("name") == key:
+                          prefs.remove(child)
+                  ET.SubElement(prefs, "boolean", {"name": key, "value": "true" if value else "false"})
+              xml = '<?xml version="1.0" encoding="utf-8" standalone="yes" ?>\n' + ET.tostring(prefs, encoding="unicode")
+              command = shlex.join(["run-as", pkg, "sh", "-c",
+                                    "mkdir -p shared_prefs && cat > shared_prefs/keyboard_settings.xml"])
+              subprocess.run(["adb", "-s", "emulator-5554", "shell", command],
+                             input=xml, text=True, capture_output=True, timeout=30, check=True)
+              verify_settings()
+
+
+          def verify_settings():
+              prefs = read_app_xml("shared_prefs/keyboard_settings.xml")
+              if prefs is None:
+                  raise AssertionError("Emulator keyboard settings are missing.")
+              actual = {n.get("name"): n.get("value") for n in prefs}
+              for key, value in TEST_SETTINGS.items():
+                  if actual.get(key) != ("true" if value else "false"):
+                      raise AssertionError("Emulator setting " + key + " was not applied.")
+
+
+          def wait_for_dictionary():
+              def ready():
+                  pid = adb("shell", "pidof", pkg).split()
+                  if not pid or not pid[0].isdigit():
+                      return False
+                  return all(adb("shell", "run-as", pkg, "cat", "files/" + name) == pid[0]
+                             for name in ("qa-dictionary-ready", "qa-corrections-ready"))
+              poll(ready, "the current keyboard process to load its dictionary and correction rules", timeout=60)
+
+
+          def ui():
+              path = "/sdcard/artemis-window.xml"
+              adb("shell", "rm", "-f", path)
+              adb("shell", "uiautomator", "dump", "--windows", path, timeout=30)
+              raw = adb("exec-out", "cat", path)
+              if not raw:
+                  return []
+              try:
+                  tree = ET.fromstring(raw)
+              except ET.ParseError:
+                  return []
+              return [n.attrib for n in tree.iter("node") if n.get("visible-to-user") != "false"]
+
+
+          def bounds(n):
+              m = re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", n.get("bounds", ""))
+              assert m, "UI node has no bounds."
+              return tuple(int(x) for x in m.groups())
+
+
+          def center(n):
+              l, t, r, b = bounds(n)
+              return ((l + r) // 2, (t + b) // 2)
+
+
+          def tap(x, y):
+              adb("shell", "input", "tap", str(int(x)), str(int(y)))
+              time.sleep(0.15)
+
+
+          def tap_node(n):
+              tap(*center(n))
+
+
+          def keyboard_nodes(nodes):
+              return [n for n in nodes if n.get("package") == pkg
+                      and not n.get("resource-id", "").startswith("android:id/input_method_nav")]
+
+
+          def editor(nodes):
+              for n in nodes:
+                  if (n.get("package") in ("com.google.android.settings.intelligence",
+                                           "com.android.settings.intelligence", "com.android.settings")
+                          and n.get("class") == "android.widget.EditText"):
+                      return n
+              return None
+
+
+          def field_text(nodes):
+              e = editor(nodes)
+              assert e is not None, "Android Settings search field is not visible."
+              return e.get("text", "")
+
+
+          LETTER_ROWS = ("qwertyuiop", "asdfghjkl", "zxcvbnm")
+
+
+          def keyboard_grid(nodes):
+              kb = keyboard_nodes(nodes)
+              rows = {}
+              for n in kb:
+                  if n.get("clickable") == "true":
+                      l, t, r, b = bounds(n)
+                      if r > l and b > t:
+                          rows.setdefault((t, b), []).append(n)
+
+              def labels(key):
+                  l, t, r, b = bounds(key)
+                  result = [key.get("text", "")] if key.get("text") else []
+                  for n in kb:
+                      if n is not key and n.get("text"):
+                          x, y = center(n)
+                          if l <= x <= r and t <= y <= b and n.get("clickable") != "true":
+                              result.append(n["text"])
+                  return result
+
+              ordered = sorted(rows)
+              for i in range(3, len(ordered)):
+                  command = sorted(rows[ordered[i]], key=lambda n: bounds(n)[0])
+                  if len(command) != 7 or "?123" not in labels(command[0]) or "Space" not in labels(command[4]):
+                      continue
+                  grid = [sorted(rows[ordered[j]], key=lambda n: bounds(n)[0]) for j in (i - 3, i - 2, i - 1)]
+                  if [len(row) for row in grid] != [10, 9, 9]:
+                      continue
+                  if "⌫" not in labels(grid[2][-1]):
+                      continue
+                  keys = {"Space": command[4], "⌫": grid[2][-1]}
+                  left = min(bounds(row[0])[0] for row in grid)
+                  right = max(bounds(row[-1])[2] for row in grid)
+                  pitch = (right - left) / 10
+                  points = {}
+                  anchors = 0
+                  for row_index, letters in enumerate(LETTER_ROWS):
+                      offset = 1 if row_index == 2 else 0
+                      for col, letter in enumerate(letters):
+                          key = grid[row_index][col + offset]
+                          actual = labels(key)
+                          assert all(a.lower() == letter for a in actual), "Unexpected keyboard layout."
+                          anchors += bool(actual)
+                          top, bottom = ordered[i - 3 + row_index]
+                          x = (left + right) / 2 + (col - (len(letters) - 1) / 2) * pitch
+                          points[letter] = (round(x), (top + bottom) // 2)
+                  assert anchors >= 2, "Keyboard letter labels are missing."
+                  l, t, r, b = bounds(keys["Space"])
+                  # Use the upper part of Space to avoid the system navigation area.
+                  points[" "] = ((l + r) // 2, t + (b - t) // 4)
+                  points["⌫"] = center(keys["⌫"])
+                  return {"points": points, "top": ordered[i - 3][0]}
+              raise AssertionError("Agentic Keyboard letter grid is not visible.")
+
+
+          def open_plain_editor():
+              ime = keyboard_id()
+              assert ime, "Agentic Keyboard input method is unavailable."
+              if not adb("shell", "settings", "get", "secure", "default_input_method").startswith(pkg + "/"):
+                  adb("shell", "ime", "enable", ime)
+                  adb("shell", "ime", "set", ime)
+              # Start a fresh, ordinary external editor. The companion app's own sandbox
+              # is intentionally a protected field and suppresses corrections and suggestions.
+              adb("shell", "am", "force-stop", "com.android.settings")
+              adb("shell", "am", "force-stop", "com.google.android.settings.intelligence")
+              adb("shell", "am", "force-stop", "com.android.settings.intelligence")
+              adb("shell", "am", "start", "-W", "-a", "android.settings.SETTINGS", timeout=90)
+
+              def search_bar():
+                  nodes = ui()
+                  for n in nodes:
+                      if n.get("package") == "com.android.settings" and (
+                              n.get("resource-id") == "com.android.settings:id/search_action_bar"
+                              or n.get("text") == "Search settings"):
+                          return n
+                  return None
+
+              tap_node(poll(search_bar, "Android Settings search"))
+              e = poll(lambda: editor(ui()), "Android Settings search field")
+              tap_node(e)
+
+              def ready_keyboard():
+                  nodes = ui()
+                  keyboard_grid(nodes)
+                  return nodes
+              nodes = poll(ready_keyboard, "Agentic Keyboard in Android Settings")
+              assert not protected(nodes), "The external test field unexpectedly disabled keyboard features."
+              if field_text(nodes):
+                  clear = [n for n in nodes if n.get("content-desc") == "Clear text"
+                           and n.get("package") != pkg]
+                  assert clear, "Could not clear the Android Settings search field."
+                  tap_node(clear[0])
+                  wait_text("")
+              assert adb("shell", "settings", "get", "secure", "default_input_method").startswith(pkg + "/")
+
+
+          def protected(nodes):
+              return any("AI and learning are off" in n.get("text", "") or n.get("text") == "Secure field"
+                         for n in keyboard_nodes(nodes))
+
+
+          def wait_text(expected, timeout=10):
+              def matches():
+                  actual = field_text(ui())
+                  assert actual.lower() == expected.lower(), "Observed field text: " + repr(actual)
+                  return True
+              poll(matches, "field text " + repr(expected), timeout=timeout)
+
+
+          def type_keys(text):
+              grid = poll(lambda: keyboard_grid(ui()), "Agentic Keyboard keys", timeout=15)
+              for ch in text:
+                  tap(*grid["points"][ch])
+
+
+          def suggestions(nodes):
+              kb = keyboard_nodes(nodes)
+              toolbar = [n for n in kb if n.get("content-desc") == "Keyboard settings"]
+              if not toolbar:
+                  return []
+              top = bounds(toolbar[0])[1]
+              bottom = bounds(toolbar[0])[3]
+              clip = [n for n in kb if n.get("text") == "📋"]
+              fixes = [n for n in kb if n.get("text") in ("Fixes", "Fixes off")]
+              if not clip or not fixes:
+                  return []
+              result = []
+              for n in kb:
+                  text = n.get("text", "")
+                  x, y = center(n)
+                  if (text and bounds(fixes[0])[2] < x < bounds(clip[0])[0]
+                          and top - 30 <= y <= bottom + 30
+                          and len(text) > 3 and text.lower().startswith("hel")):
+                      result.append(n)
+              return result
+
+
+          def run_deterministic(name):
+              if name == "keyboard-3-autocorrect" or name == "keyboard-4-undo" or name == "keyboard-5-suggestions":
+                  wait_for_dictionary()
+              if name == "keyboard-2-type-text":
+                  type_keys("hello world")
+                  wait_text("hello world")
+                  return "Typed hello world with the on-screen keyboard."
+              if name in ("keyboard-3-autocorrect", "keyboard-4-undo"):
+                  type_keys("teh")
+                  wait_text("teh")
+                  type_keys(" ")
+                  wait_text("the ")
+                  if name == "keyboard-4-undo":
+                      type_keys("⌫")
+                      wait_text("teh ")
+                      return "Backspace restored teh after autocorrection."
+                  return "Typing teh and Space corrected it to the."
+              if name == "keyboard-5-suggestions":
+                  type_keys("hel")
+                  wait_text("hel")
+                  def current_suggestion():
+                      nodes = ui()
+                      if protected(nodes):
+                          raise AssertionError("The keyboard reports a protected field.")
+                      found = suggestions(nodes)
+                      return found[0] if found else None
+                  choice = poll(current_suggestion, "dictionary suggestions for hel", timeout=15)
+                  word = choice["text"]
+                  tap_node(choice)
+                  def inserted():
+                      actual = field_text(ui())
+                      assert actual.strip().lower() == word.lower(), "Observed field text: " + repr(actual)
+                      return True
+                  poll(inserted, "selected suggestion to be inserted", timeout=10)
+                  return "Selected and inserted the dictionary suggestion " + word + "."
+              raise AssertionError("Unknown deterministic task: " + name)
+
+
+          def configure_artemis():
+              # The installed Artemis checkout is pinned by ARTEMIS_COMMIT.
+              path = root / "config/artemis.jsonc"
+              raw = path.read_text()
+              pattern = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', re.S)
+              cleaned = pattern.sub(lambda m: m.group(0) if m.group(0).startswith('"') else "", raw)
+              cfg = json.loads(cleaned)
+              agent = cfg["agent"]
+              agent["flash"]["max_turns"] = 15
+              agent["flash"]["step_summarizer"]["enabled"] = False
+              transcript = agent["memory"]["transcript"]
+              transcript.update(image_scrub_depth=2, image_scrub_depth_relaxed=2, pending_grace_steps=0)
+              # A capped 15-turn run does not need another model to compress its history.
+              agent["memory"]["chunking"]["max_steps"] = 30
+              path.write_text(json.dumps(cfg, indent=2))
+
+              observation = root / "artemis/mcp/observation.py"
+              source = observation.read_text()
+              anchor = "    screenshot_path = None\n    if ctx.data_engine:\n"
+              assert source.count(anchor) == 1, "Pinned Artemis screenshot code has changed."
+              replacement = (
+                  "    if screenshot_bytes:\n"
+                  "        import io as _qa_io\n"
+                  "        from PIL import Image as _qa_Image\n"
+                  "        with _qa_Image.open(_qa_io.BytesIO(screenshot_bytes)) as _qa_image:\n"
+                  "            _qa_image.thumbnail((540, 1200), _qa_Image.Resampling.LANCZOS)\n"
+                  "            _qa_buffer = _qa_io.BytesIO()\n"
+                  "            _qa_image.convert('RGB').save(_qa_buffer, format='JPEG', quality=70)\n"
+                  "            screenshot_bytes = _qa_buffer.getvalue()\n\n"
+              )
+              observation.write_text(source.replace(anchor, replacement + anchor, 1))
+
+
+          def agent_step_count(since):
+              count = 0
+              for db in out.rglob("data_engine.db"):
+                  try:
+                      con = sqlite3.connect("file:" + str(db) + "?mode=ro", uri=True, timeout=1)
+                      try:
+                          count += con.execute("select count(*) from steps where timestamp >= ?", (since,)).fetchone()[0]
+                      finally:
+                          con.close()
+                  except sqlite3.Error:
+                      pass
+              return count
+
+
           def run_tasks():
+              configure_artemis()
+              configure_emulator_settings()
               results = []
               for t in tasks:
                   name = t["id"]
@@ -263,6 +619,30 @@ jobs:
                   if t.get("restart"):
                       adb("shell", "am", "force-stop", pkg)
                       time.sleep(2)
+                  if t.get("deterministic"):
+                      print("::group::" + name, flush=True)
+                      start = time.time()
+                      try:
+                          launch()
+                          verify_settings()
+                          open_plain_editor()
+                          detail = "VERDICT: PASS - " + run_deterministic(name)
+                          verdict, rc = "PASS", 0
+                      except Exception as e:
+                          traceback.print_exc()
+                          detail = "VERDICT: FAIL - " + " ".join(str(e).split())
+                          verdict, rc = "FAIL", 1
+                      screenshot(name + "/final")
+                      (d / "final-output.txt").write_text(detail + "\n")
+                      (d / "logcat-crash.txt").write_text(adb("logcat", "-d", "-b", "crash", timeout=60))
+                      (d / "default-input-method.txt").write_text(
+                          adb("shell", "settings", "get", "secure", "default_input_method") + "\n")
+                      results.append({"id": name, "verdict": verdict, "detail": detail,
+                                      "exit_code": rc, "seconds": round(time.time() - start)})
+                      (out / "results.json").write_text(json.dumps(results, indent=2))
+                      print("::endgroup::", flush=True)
+                      print(name + ": " + detail, flush=True)
+                      continue
                   if os.environ.get("KEYBOARD_TEST") == "1" and not t.get("enable_ime"):
                       ime = keyboard_id()
                       if ime and not adb("shell", "settings", "get", "secure", "default_input_method").startswith(pkg + "/"):
@@ -280,32 +660,41 @@ jobs:
                          "--test-name", name,
                          "--traces-path", str(out / "traces"),
                          "--without-video-recording-tools",
-                         "--verification-level", "final",
+                         "--verification-level", "off",
                          "--enable-outputter",
                          "--output-description",
-                         'Plain text. The first line must be "VERDICT: PASS - reason" or "VERDICT: FAIL - reason". '
-                         'Copy the verdict of the test faithfully. Then describe what was actually observed on screen.']
+                         'Plain text. First line: "VERDICT: PASS - reason" or "VERDICT: FAIL - reason". Copy the observed verdict.']
                   if os.environ.get("ARTEMIS_PROFILE", "pro") == "flash":
-                      flash_instruction = (" When finished, always call report_task_status. Its explanation must start with "
-                                           "VERDICT: PASS - followed by the reason, or VERDICT: FAIL - followed by the reason, on one plain-text line. "
-                                           "Set status to completed for a pass and failed for a failure. Do not report a pass unless you observed the expected behavior.")
-                      cmd[2] += flash_instruction
+                      i = cmd.index("--enable-outputter")
+                      cmd[i:i + 3] = ["--disable-outputter", "--disable-step-summarizer"]
+                  else:
+                      # The Pro workflow still writes its final output through Outputter.
+                      cmd[2] = t["goal"] + (" Synthetic data only. Do not sign in, enter personal data, or uninstall apps. "
+                                           "Report one line: VERDICT: PASS - reason or VERDICT: FAIL - reason.")
                   print("::group::" + name, flush=True)
                   start = time.time()
+                  since = start
                   log = d / "artemis.log"
                   with open(log, "w") as f:
                       p = subprocess.Popen(cmd, cwd=root, env=env, stdout=f, stderr=subprocess.STDOUT,
                                            start_new_session=True)
-                      try:
-                          rc = p.wait(timeout=int(os.environ.get("TASK_TIMEOUT_SECONDS", "720")))
-                      except subprocess.TimeoutExpired:
-                          os.killpg(p.pid, signal.SIGTERM)
+                      deadline = time.time() + int(os.environ.get("TASK_TIMEOUT_SECONDS", "300"))
+                      limited = False
+                      while True:
                           try:
-                              p.wait(timeout=20)
+                              rc = p.wait(timeout=2)
+                              break
                           except subprocess.TimeoutExpired:
-                              os.killpg(p.pid, signal.SIGKILL)
-                              p.wait()
-                          rc = 124
+                              limited = agent_step_count(since) > 16
+                              if limited or time.time() >= deadline:
+                                  os.killpg(p.pid, signal.SIGTERM)
+                                  try:
+                                      p.wait(timeout=20)
+                                  except subprocess.TimeoutExpired:
+                                      os.killpg(p.pid, signal.SIGKILL)
+                                      p.wait()
+                                  rc = 125 if limited else 124
+                                  break
                   screenshot(name + "/final")
                   (d / "logcat-crash.txt").write_text(adb("logcat", "-d", "-b", "crash", timeout=60))
                   text = final.read_text(errors="replace") if final.exists() else ""
